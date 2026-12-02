@@ -1,6 +1,6 @@
 /** Explicit managing-session binding, persisted only through native ConfigForm. MIT. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.service.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.service.js',
   factory: (require) => {
     const React = require('react'), E = React.createElement
     const ui = require('@deepseek-ai/dsh-client-ui-primitives')

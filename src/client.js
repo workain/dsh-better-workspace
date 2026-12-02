@@ -18,7 +18,7 @@
  * @deepseek-ai/dsh-client-ui-primitives.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace',
+  id: '@workain/dsh-better-workspace',
   factory: (require) => {
     const React = require('react')
     const storeKit = require('@deepseek-ai/dsh-client-store')
@@ -7915,7 +7915,7 @@ window.__ModuleLoader__.load({
         'plugins.bundle.config',
         {
           name: 'plugins.bundle.config',
-          key: 'dsh-better-workspace',
+          key: '@workain/dsh-better-workspace',
           locale: NS,
           store: viewStore,
           // Issue #13: the settings card reads/writes through our PRIVATE store
@@ -8000,7 +8000,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      name: 'dsh-better-workspace',
+      name: '@workain/dsh-better-workspace',
       // The list stays at the five services guaranteed on this host
       // generation (a hard inject of anything optional pends this whole
       // bundle forever). 'remote' + 'remote.agentPresets' are acquired SOFTLY

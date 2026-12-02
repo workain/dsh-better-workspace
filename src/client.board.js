@@ -1,6 +1,6 @@
 /** Optional board-owned navigation; no board data, persistence or fallback UI. MIT. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.board.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.board.js',
   factory: () => {
     const faceOf = get => {
       try {

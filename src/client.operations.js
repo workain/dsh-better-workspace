@@ -1,6 +1,6 @@
 /** Workain fork: exact plans and public rc.1 session operations. MIT, see LICENSE. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.operations.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.operations.js',
   factory: () => {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
     // The documented slot revision is stable until an occupant is added/removed.

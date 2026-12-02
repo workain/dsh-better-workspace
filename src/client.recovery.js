@@ -1,6 +1,6 @@
 /** Root recovery withdraws registrations; native owners retain their child holes. MIT. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.recovery.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.recovery.js',
   factory: (require) => {
     const React = require('react'), E = React.createElement
     const createRestoration = () => {

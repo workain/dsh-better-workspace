@@ -15,7 +15,7 @@ const clientText = () => [...CLIENT_CHUNKS.map(read), read('src/client.js')].joi
 
 test('package.json declares a dual-face dsh web plugin', () => {
   const pkg = JSON.parse(read('package.json'))
-  assert.equal(pkg.name, 'dsh-better-workspace')
+  assert.equal(pkg.name, '@workain/dsh-better-workspace')
   assert.equal(pkg.main, 'src/index.js')
   assert.equal(pkg.exports['./client'], './src/client.js')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
@@ -56,8 +56,8 @@ test('cordis.patch.yml inserts exactly one plugin row', () => {
   const text = read('cordis.patch.yml')
   assert.match(text, /^- insert:/m)
   assert.match(text, /id: better-workspace/)
-  assert.match(text, /name: 'dsh-better-workspace'/)
-  const insertRows = text.match(/name: 'dsh-better-workspace'/g) || []
+  assert.match(text, /name: '@workain\/dsh-better-workspace'/)
+  const insertRows = text.match(/name: '@workain\/dsh-better-workspace'/g) || []
   assert.equal(insertRows.length, 2) // comment example + real row
 })
 
@@ -70,7 +70,7 @@ test('package.json declares the dsh engine floor (plugin market requirement)', (
 test('client half is a __ModuleLoader__ bundle with baseline requires only', () => {
   const text = clientText()
   assert.match(text, /window\.__ModuleLoader__\.load\(/)
-  assert.match(text, /id: 'dsh-better-workspace'/)
+  assert.match(text, /id: '@workain\/dsh-better-workspace'/)
   const requires = [...text.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1])
   const baseline = new Set([
     'react',
@@ -102,7 +102,7 @@ test('client half loads dictionaries and styles as official package-local chunks
     const text = read(chunk)
     const file = chunk.split('/').pop()
     assert.match(text, /window\.__ModuleLoader__\.load\(\{/)
-    assert.match(text, /id: 'dsh-better-workspace'/)
+    assert.match(text, /id: '@workain\/dsh-better-workspace'/)
     assert.match(text, new RegExp("chunk: '" + file.replace('.', '\\.') + "'"))
     assert.match(text, /factory: \(\) => \{/)
     // A chunk factory has no require parameter and no package subpath; it may
@@ -136,7 +136,7 @@ test('client half registers the expected seats (v0.12.1)', () => {
     'the hero hole must stay official')
   // Only the bundle-config seat exists since v0.39.0.
   assert.doesNotMatch(text, /settings\.plugin\.item/, 'the legacy settings-list seat must stay gone')
-  assert.match(text, /slots\.inject\('plugins\.bundle\.config',[\s\S]*?key: 'dsh-better-workspace',/)
+  assert.match(text, /slots\.inject\('plugins\.bundle\.config',[\s\S]*?key: '@workain\/dsh-better-workspace',/)
   assert.match(text, /props\.view === 'page'/)
 })
 
@@ -176,7 +176,7 @@ test('customize dialog seeds the draft by row identity, not the rebuilt initial 
 
 test('client plugin exports the cordis plugin triple', () => {
   const text = clientText()
-  assert.match(text, /name: 'dsh-better-workspace'/)
+  assert.match(text, /name: '@workain\/dsh-better-workspace'/)
   // rc.1 has no settingsScope and no settings.register: only
   // rc.1-guaranteed services stay in the hard inject; the settings face is
   // acquired softly through configForms inside apply.
@@ -343,7 +343,7 @@ test('alpha.3: the official context menu owns session/workspace rows (v0.38.0)',
 
 test('host half imports cleanly, registers title provenance, and survives a missing service', async () => {
   const plugin = await import('../src/index.js')
-  assert.equal(plugin.name, 'dsh-better-workspace')
+  assert.equal(plugin.name, '@workain/dsh-better-workspace')
   assert.equal(typeof plugin.apply, 'function')
   assert.deepEqual(plugin.inject, ['sessionProjections', 'typert', 'sessionQuery', 'workspaceRegistry', 'remoteAccess'])
   let logged = ''
