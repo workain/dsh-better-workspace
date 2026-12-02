@@ -87,9 +87,19 @@
 ## 安装
 
 ```bash
-dsh plugin --profile web add dsh-better-workspace   # npm 公开包
-# 源码与 Release: https://github.com/KannaKuron/dsh-better-workspace
+dsh plugin --profile web add @workain/dsh-better-workspace
+# Workain fork: https://github.com/workain/dsh-better-workspace(上游: https://github.com/KannaKuron/dsh-better-workspace)
 ```
+
+**Workain fork:** 包名是 `@workain/dsh-better-workspace`(无 scope 的 `dsh-better-workspace` 属于上游)。从旧包迁移时,先停 Host,再执行:
+
+```bash
+dsh plugin --profile web remove dsh-better-workspace
+dsh plugin --profile web add @workain/dsh-better-workspace
+node "$DSH_HOME/profiles/web/node_modules/@workain/dsh-better-workspace/scripts/migrate-profile.mjs" "$DSH_HOME/profiles/web"
+```
+
+最后一步把 profile `cordis.patch.yml` 里已保存设置行的 `name` 改成新包名;不做这一步,已保存的设置会读不到。
 
 纯 JS、零构建、零 npm 依赖(只依赖 dsh 客户端基线模块),安装不触发任何构建脚本。装完**重启 DSH** 即生效。
 
@@ -101,7 +111,7 @@ dsh plugin --profile web add dsh-better-workspace   # npm 公开包
 ```yaml
 - insert:
     - id: better-workspace
-      name: 'dsh-better-workspace'
+      name: '@workain/dsh-better-workspace'
 ```
 
 </details>
