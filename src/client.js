@@ -847,6 +847,60 @@ window.__ModuleLoader__.load({
       const order = (Array.isArray(v.workspaceOrder) ? v.workspaceOrder : []).filter((id) => typeof id === 'string' && id !== '')
       return { groups, members, order, active: groups.length > 0 || Object.keys(members).length > 0 }
     }
+    /*
+     * Config write builders (pure). Each returns the ConfigForm path operations
+     * for one UI action, given the RAW stored `groups` array and
+     * `workspaceGroups` map. They touch only what the action owns: one
+     * membership key, or the `groups` array with every field of untouched
+     * declarations (color, order, hcGroupId, unknown keys) preserved.
+     */
+    const cfgKeyOf = (segs) => segs.join('/')
+    const cfgHasPrefix = (path, prefix) => prefix.length > 0 && path.length >= prefix.length && prefix.every((seg, i) => path[i] === seg)
+    const cfgWithGroup = (groups, segs) => (segs.length === 0 || groups.some((g) => cfgKeyOf(cfgPathOf(g && g.path)) === cfgKeyOf(segs))
+      ? groups
+      : [...groups, { path: segs }])
+    /** Put one workspace into a group (segs), or take it out of every group ([]). */
+    const cfgSetWorkspaceGroupOps = (rawGroups, workspaceId, segs) => {
+      const nextGroups = cfgWithGroup(rawGroups, segs)
+      const ops = [segs.length > 0
+        ? { op: 'set', path: ['workspaceGroups', workspaceId], value: segs }
+        : { op: 'unset', path: ['workspaceGroups', workspaceId] }]
+      if (nextGroups !== rawGroups) ops.push({ op: 'set', path: ['groups'], value: nextGroups })
+      return ops
+    }
+    /** Rename or move a group: declarations and memberships under oldSegs move under newSegs. null = nothing to do. */
+    const cfgMoveGroupOps = (rawGroups, rawMembers, oldSegs, newSegs) => {
+      if (oldSegs.length === 0 || newSegs.length === 0 || cfgKeyOf(oldSegs) === cfgKeyOf(newSegs)) return null
+      const swap = (path) => [...newSegs, ...path.slice(oldSegs.length)]
+      const seen = new Set()
+      const groups = []
+      let touched = false
+      for (const g of rawGroups) {
+        const path = cfgPathOf(g && g.path)
+        const next = cfgHasPrefix(path, oldSegs) ? swap(path) : path
+        if (next !== path) touched = true
+        const key = cfgKeyOf(next)
+        if (seen.has(key)) continue
+        seen.add(key)
+        groups.push(next === path ? g : { ...g, path: next })
+      }
+      const ops = []
+      for (const id of Object.keys(rawMembers)) {
+        const path = cfgPathOf(rawMembers[id])
+        if (cfgHasPrefix(path, oldSegs)) ops.push({ op: 'set', path: ['workspaceGroups', id], value: swap(path) })
+      }
+      if (!touched && ops.length === 0) return null
+      ops.unshift({ op: 'set', path: ['groups'], value: cfgWithGroup(groups, touched ? [] : newSegs) })
+      return ops
+    }
+    /** Declare a new (possibly empty) group. null = already declared. */
+    const cfgAddGroupOps = (rawGroups, segs) => {
+      const next = cfgWithGroup(rawGroups, segs)
+      return next === rawGroups ? null : [{ op: 'set', path: ['groups'], value: next }]
+    }
+    /** Remove an empty group's declaration and its declared descendants. */
+    const cfgRemoveGroupOps = (rawGroups, segs) => [{ op: 'set', path: ['groups'],
+      value: rawGroups.filter((g) => !cfgHasPrefix(cfgPathOf(g && g.path), segs)) }]
 
     function buildTree(items, groupMode, explicitWs, folderOrder, wsGroups) {
       const list = items || []
@@ -3871,60 +3925,15 @@ window.__ModuleLoader__.load({
       }
       /** A typed group path ("Workain/ROAST", quotes allowed) as literal segments. */
       const cfgInputSegs = (raw) => splitTitleSegs(normPath(String(raw || ''))).map(cfgSegOf).filter((seg) => seg !== '')
-      const cfgKeyOf = (segs) => segs.join('/')
-      const cfgHasPrefix = (path, prefix) => prefix.length > 0 && path.length >= prefix.length && prefix.every((seg, i) => path[i] === seg)
-      const cfgWithGroup = (groups, segs) => (segs.length === 0 || groups.some((g) => cfgKeyOf(cfgPathOf(g && g.path)) === cfgKeyOf(segs))
-        ? groups
-        : [...groups, { path: segs }])
       const cfgWrite = (ops) => Promise.resolve().then(() => {
+        if (!ops) return undefined
         if (!cfgWritable) throw new Error(t('cfgGroups.readOnly'))
         return bindingStore.mutate(ops)
       })
-      /** Put one workspace into a group (segs) or take it out of every group ([]). */
-      const cfgSetWorkspaceGroup = (workspaceId, segs) => {
-        const groups = cfgRawGroups()
-        const nextGroups = cfgWithGroup(groups, segs)
-        const ops = [segs.length > 0
-          ? { op: 'set', path: ['workspaceGroups', workspaceId], value: segs }
-          : { op: 'unset', path: ['workspaceGroups', workspaceId] }]
-        if (nextGroups !== groups) ops.push({ op: 'set', path: ['groups'], value: nextGroups })
-        return cfgWrite(ops)
-      }
-      /** Rename or move a group: every declaration and membership under oldSegs moves under newSegs. */
-      const cfgMoveGroup = (oldSegs, newSegs) => {
-        if (oldSegs.length === 0 || newSegs.length === 0 || cfgKeyOf(oldSegs) === cfgKeyOf(newSegs)) return Promise.resolve()
-        const swap = (path) => [...newSegs, ...path.slice(oldSegs.length)]
-        const seen = new Set()
-        const groups = []
-        let touched = false
-        for (const g of cfgRawGroups()) {
-          const path = cfgPathOf(g && g.path)
-          const next = cfgHasPrefix(path, oldSegs) ? swap(path) : path
-          if (next !== path) touched = true
-          const key = cfgKeyOf(next)
-          if (seen.has(key)) continue
-          seen.add(key)
-          groups.push(next === path ? g : { ...g, path: next })
-        }
-        const ops = []
-        const members = cfgRawMembers()
-        for (const id of Object.keys(members)) {
-          const path = cfgPathOf(members[id])
-          if (cfgHasPrefix(path, oldSegs)) ops.push({ op: 'set', path: ['workspaceGroups', id], value: swap(path) })
-        }
-        if (!touched && ops.length === 0) return Promise.resolve()
-        ops.unshift({ op: 'set', path: ['groups'], value: cfgWithGroup(groups, touched ? [] : newSegs) })
-        return cfgWrite(ops)
-      }
-      /** Declare a new (possibly empty) group. */
-      const cfgAddGroup = (segs) => {
-        const groups = cfgRawGroups()
-        const next = cfgWithGroup(groups, segs)
-        return next === groups ? Promise.resolve() : cfgWrite([{ op: 'set', path: ['groups'], value: next }])
-      }
-      /** Remove an empty group's declaration (and its declared descendants). */
-      const cfgRemoveGroup = (segs) => cfgWrite([{ op: 'set', path: ['groups'],
-        value: cfgRawGroups().filter((g) => !cfgHasPrefix(cfgPathOf(g && g.path), segs)) }])
+      const cfgSetWorkspaceGroup = (workspaceId, segs) => cfgWrite(cfgSetWorkspaceGroupOps(cfgRawGroups(), workspaceId, segs))
+      const cfgMoveGroup = (oldSegs, newSegs) => cfgWrite(cfgMoveGroupOps(cfgRawGroups(), cfgRawMembers(), oldSegs, newSegs))
+      const cfgAddGroup = (segs) => cfgWrite(cfgAddGroupOps(cfgRawGroups(), segs))
+      const cfgRemoveGroup = (segs) => cfgWrite(cfgRemoveGroupOps(cfgRawGroups(), segs))
       /** Move a workspace to a name-layer folder: Config in cfgMode, a title rename otherwise. */
       const relocateWorkspace = (workspaceId, folderPath, newTitle) => (cfgMode
         ? cfgSetWorkspaceGroup(workspaceId, folderPath ? folderPath.split('/') : [])

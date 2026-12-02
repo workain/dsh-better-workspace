@@ -6,6 +6,7 @@
 ## v0.41.0-workain.17-wsgroups.2 — 2026-12-02
 
 - chore: rebased onto v0.41.0-workain.16-scoped.2 (the ROAST #5 B1 settings-row migration); wsgroups.1 was the same change on scoped.1.
+- test (ROAST #6, non-blocking 1): the Config write builders are now pure module-level helpers (`cfgSetWorkspaceGroupOps`, `cfgMoveGroupOps`, `cfgAddGroupOps`, `cfgRemoveGroupOps`). `tests/workspace-groups.mjs` applies their ops to a stored Config and checks that each action touches only what it owns: color, order, hcGroupId and unknown keys survive a rename; a move sets one membership; an unset removes one; three successive writes all survive. ROAST's surviving mutants M4, M5 and M6 are now killed.
 
 - feat: workspace groups come from settings instead of titles. The plugin's profile Config (row `better-workspace`) gains three keys: `groups` (ordered declarations: literal `path` segments, optional `color`, `order`, `hcGroupId`), `workspaceGroups` (dsh workspaceId → group path) and `workspaceOrder` (flat id order). This is the contract the harness-control importer writes; see `docs/workspace-groups-config.md`.
 - While either `groups` or `workspaceGroups` holds anything, the workspace name layer comes only from the Config and titles are never split (operator rule: names carry no hierarchy). Empty declared groups render, `color` tints the folder glyph, and order is groups by `order` then workspaces by `workspaceOrder`; a browser's own drag order still wins where it has one.
