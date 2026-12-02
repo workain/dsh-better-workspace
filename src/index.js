@@ -50,6 +50,22 @@ export const Config = Schema === null
     appearance: Schema.dict(Schema.any()).default({}).volatile(),
     // Explicit assignments are shared by browsers through native profile settings.
     serviceSessions: Schema.dict(Schema.string()).default({}).volatile(),
+    // Workspace groups from settings (Workain): the shared, persisted source of
+    // the workspace name layer. Titles carry no hierarchy while these are set.
+    // Contract (also written by the harness-control importer):
+    //   groups: ordered declarations; `path` segments are literal (never split
+    //     on "/"), `order` overrides array position, `color` tints the row,
+    //     `hcGroupId` is carried for the importer and ignored by the UI.
+    //   workspaceGroups: dsh workspaceId -> group path (segments).
+    //   workspaceOrder: dsh workspaceIds in display order (flat).
+    groups: Schema.array(Schema.object({
+      path: Schema.array(Schema.string()).default([]),
+      color: Schema.string(),
+      order: Schema.number(),
+      hcGroupId: Schema.any(),
+    })).default([]).volatile(),
+    workspaceGroups: Schema.dict(Schema.array(Schema.string())).default({}).volatile(),
+    workspaceOrder: Schema.array(Schema.string()).default([]).volatile(),
   })
 
 export const inject = ['sessionProjections', 'typert', 'sessionQuery', 'workspaceRegistry', 'remoteAccess']

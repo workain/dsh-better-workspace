@@ -1383,7 +1383,7 @@ test('workspace drag: disk-only mode reorders, never rewrites titles', () => {
   const text = clientText()
   assert.match(text, /const sourceFolder = workspaceSlash && segs\.length > 1 \? segs\.slice\(0, -1\)\.join\('\/'\) : ''/, 'drag source drops the folder while the layer is off')
   assert.match(text, /const sameFolder = !workspaceSlash \|\| targetFolder === source\.folderPath/, 'commit forces the reorder path')
-  assert.match(text, /hint: workspaceSlash \? t\('ws\.rename\.hint'\) : null/, 'the rename dialog stops advertising "/"')
+  assert.match(text, /hint: workspaceTitleSlash && !cfgMode \? t\('ws\.rename\.hint'\) : null/, 'the rename dialog stops advertising "/"')
 })
 
 /**
@@ -1507,7 +1507,7 @@ test('declared groups: they render even with no members to project from (v0.17.0
   // Every caller threads the bag through.
   // v0.36.11: the sidebar resolves its tree mode through groupBy first
   // ("workspaces" + a name layer = 'slash'), picker keeps its own variable.
-  assert.match(text, /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'\n          \? 'slash'\n          : workspaceGroupMode\n        const built = buildTree\(items, treeMode, wsFolders, folderOrderMap\)/,
+  assert.match(text, /const treeMode = groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)\n          \? 'slash'\n          : workspaceGroupMode\n        const built = buildTree\(items, treeMode, wsFolders, folderOrderMap, wsGroups\)/,
     'the main tree passes the workspace bag and the persisted group order')
   assert.equal((text.match(/buildSessionTree\([^\n]*?(?:sessionsOf|visibleSessionsOf)\(workspace\)/g) || []).length, 2,
     'every presentation session-tree caller passes the session bag and its workspace scope')
@@ -1535,14 +1535,14 @@ test('new group: icon button, live tooltip, layer switch and a tree picker (v0.1
   // The container tree mirrors the sidebar's view mode, and the session layer
   // walks the SAME tree the sidebar renders (disk nesting included) instead of
   // the flat registry list — a child workspace must nest under its parent.
-  assert.match(text, /const treeView = groupBy === 'workspace-tree'\n          \|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/,
+  assert.match(text, /const treeView = groupBy === 'workspace-tree'\n          \|\| \(groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)\)/,
     'the dialog follows the live view mode (v0.36.11: "workspaces" + name layer included)')
   assert.match(text, /if \(treeView\) return \{ hint: t\('group\.new\.pickWorkspace'\), nodes: sessNodesOf\(rawTree\) \}/,
     'tree view: session layer walks the tree')
   // The dialog walks the UNCOMPRESSED tree: a merged single-child chain row
   // stands for a group AND its only workspace at once, which cannot be one
   // selectable and one unselectable node.
-  assert.match(text, /const rawTree = React\.useMemo\(\(\) => buildTree\(\n        items,\n        groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,\n        wsFolders,\n        folderOrderMap,\n      \)/,
+  assert.match(text, /const rawTree = React\.useMemo\(\(\) => buildTree\(\n        items,\n        groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\) \? 'slash' : workspaceGroupMode,\n        wsFolders,\n        folderOrderMap,\n        wsGroups,\n      \)/,
     'an uncompressed tree exists for the dialog (same groupBy-aware mode as the render)')
   assert.match(text, /const folderLabelOf = \(node\) => String\(node\.name \|\| \(Array\.isArray\(node\.segs\)/,
     'labels survive a node shape that carries segs but no name')
@@ -2542,7 +2542,7 @@ test('v0.36.11: "workspaces" + a name layer renders the root-level name tree', (
   // layer the user had enabled. The tree memo now resolves its mode through
   // groupBy — disk nesting OFF (official) but the name tree ON — and the
   // branch renders that same tree instead of the flat list.
-  assert.match(text, /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'/,
+  assert.match(text, /const treeMode = groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)/,
     'the tree memo folds groupBy into its mode')
   assert.match(text, /\} else if \(groupBy === 'workspace'\) \{\n        if \(workspaceGroupMode === 'disk'\) \{/,
     'the workspace branch keeps the official scatter only when the name layer is off')
@@ -2553,10 +2553,10 @@ test('v0.36.11: "workspaces" + a name layer renders the root-level name tree', (
   assert.match(text, /const diskParentOf = diskOn \? diskParentMapOf\(list\) : new Map\(\)/,
     'slash mode drops disk nesting at the source (empty parent map)')
   // The new-group dialog mirrors the hierarchy the user actually sees.
-  assert.match(text, /const treeView = groupBy === 'workspace-tree'\n          \|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/,
+  assert.match(text, /const treeView = groupBy === 'workspace-tree'\n          \|\| \(groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)\)/,
     'the new-group dialog mirrors the workspace+name tree')
   // The workspaces-layer picker keeps its own tree mode (it has no groupBy).
-  assert.match(text, /const built = buildTree\(items, groupMode, wsFolders, pickerFolderOrder\)/,
+  assert.match(text, /const built = buildTree\(items, groupMode, wsFolders, pickerFolderOrder, pickerWsGroups\)/,
     'the picker stays on its own groupMode variable')
 })
 
@@ -2677,7 +2677,7 @@ test('v0.36.6: a workspace lifts OUT of its group onto any same-disk level (inse
     'the target level is read back out of the idPath')
   assert.match(text, /const newTitle = levelNamePath !== '' \? levelNamePath \+ '\/' \+ source\.leaf : source\.leaf/,
     'the lifted workspace is retitled to its new level (or to a bare leaf at the root)')
-  assert.match(text, /\.then\(\(\) => \(sameNameLevel \? Promise\.resolve\(\) : renameWorkspace\(source\.workspaceId, newTitle\)\)\)/,
+  assert.match(text, /\.then\(\(\) => \(sameNameLevel \? Promise\.resolve\(\) : relocateWorkspace\(source\.workspaceId, levelNamePath, newTitle\)\)\)/,
     'a same-name level skips the redundant rename')
   assert.match(text, /anchor = targetMembers\[0\]/,
     'before anchors at the target block head (so it lands first)')
@@ -2882,12 +2882,14 @@ test('v0.36.13: every tree-shaped surface shares ONE view rule (no per-surface d
   // picker). The rule lives once per surface, and all of them agree:
   // "workspaces" + a name layer ON renders the tree; only a purely-disk flat
   // view or 'flat' collapses.
-  const rule = /groupBy === 'workspace' && workspaceGroupMode !==? 'disk'/
+  // Workain: settings-declared workspace groups count as a name layer on
+  // every surface too (wsGroups.active / pickerWsGroups.active).
+  const rule = /groupBy === 'workspace' && \(?workspaceGroupMode !==? 'disk'/
   const surfaces = [
-    ['sidebar tree memo', /const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'\s*\n\s*\? 'slash'\s*:\s*workspaceGroupMode/],
-    ['sidebar rawTree', /groupBy === 'workspace' && workspaceGroupMode !== 'disk' \? 'slash' : workspaceGroupMode,/],
-    ['new-group chooser treeView', /const treeView = groupBy === 'workspace-tree'\s*\n\s*\|\| \(groupBy === 'workspace' && workspaceGroupMode !== 'disk'\)/],
-    ['session picker flatMode', /const flatMode = groupBy === 'flat'\s*\n\s*\|\| \(groupBy === 'workspace' && groupMode === 'disk'\)/],
+    ['sidebar tree memo', /const treeMode = groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)\s*\n\s*\? 'slash'\s*:\s*workspaceGroupMode/],
+    ['sidebar rawTree', /groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\) \? 'slash' : workspaceGroupMode,/],
+    ['new-group chooser treeView', /const treeView = groupBy === 'workspace-tree'\s*\n\s*\|\| \(groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)\)/],
+    ['session picker flatMode', /const flatMode = groupBy === 'flat'\s*\n\s*\|\| \(groupBy === 'workspace' && groupMode === 'disk' && !pickerWsGroups\.active\)/],
   ]
   for (const [name, re] of surfaces) assert.match(text, re, name + ' must carry the shared view rule')
   assert.match(text, rule, 'the shared rule names groupBy and the name layer together')

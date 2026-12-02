@@ -30,6 +30,14 @@ window.__ModuleLoader__.load({
             path: ['serviceSessions', bindingKey], ...(sessionId ? { value: sessionId } : {}) }], expectedRevision)
           if (!accepted) throw new Error('settings-refused')
         },
+        // Generic path operations on this plugin's profile Config (workspace
+        // groups from settings). Guarded by the snapshot's revision exactly like
+        // the binding write above, so a stale browser cannot overwrite a newer map.
+        async mutate(ops) {
+          if (!form || state.status !== 'ready' || !state.writable) throw new Error('settings-unavailable')
+          const accepted = await form.mutate(ops, state.revision)
+          if (!accepted) throw new Error('settings-refused')
+        },
       }
     }
     function Picker({ store, workspace, initialSessionId, bindingKey, byId, archived, titleOf, MenuPicker, t, onClose }) {

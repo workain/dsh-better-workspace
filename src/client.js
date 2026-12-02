@@ -807,13 +807,57 @@ window.__ModuleLoader__.load({
       return out
     }
 
-    function buildTree(items, groupMode, explicitWs, folderOrder) {
+    /**
+     * Workspace groups from settings (Workain). The plugin's profile Config may
+     * declare the workspace name layer explicitly instead of encoding it in
+     * titles with "/": `groups` (ordered declarations), `workspaceGroups`
+     * (workspaceId -> group path) and `workspaceOrder` (flat id order). Path
+     * segments are literal; a "/" inside one is shown as a full-width "／",
+     * because tree keys join segments with "/". `active` = the Config holds at
+     * least one group or membership; then titles are never split for
+     * workspaces, whatever the view's group mode says.
+     */
+    const NULL_CONFIG_SNAPSHOT = Object.freeze({ status: 'unavailable', writable: false })
+    const NULL_CONFIG_STORE = Object.freeze({ subscribe: () => () => {}, getSnapshot: () => NULL_CONFIG_SNAPSHOT })
+    const cfgSegOf = (value) => String(value == null ? '' : value).trim().replace(/\//g, '\uff0f')
+    const cfgPathOf = (value) => (Array.isArray(value) ? value.map(cfgSegOf).filter((seg) => seg !== '') : [])
+    const normalizeWorkspaceGroups = (value) => {
+      const v = value && typeof value === 'object' ? value : {}
+      const groups = []
+      const rawGroups = Array.isArray(v.groups) ? v.groups : []
+      for (let i = 0; i < rawGroups.length; i += 1) {
+        const g = rawGroups[i]
+        const path = cfgPathOf(g && g.path)
+        if (path.length === 0) continue
+        groups.push({
+          path,
+          key: path.join('/'),
+          color: g && typeof g.color === 'string' ? g.color : '',
+          order: g && typeof g.order === 'number' && Number.isFinite(g.order) ? g.order : i,
+          index: i,
+        })
+      }
+      groups.sort((a, b) => (a.order - b.order) || (a.index - b.index))
+      const members = {}
+      const rawMembers = v.workspaceGroups && typeof v.workspaceGroups === 'object' ? v.workspaceGroups : {}
+      for (const id of Object.keys(rawMembers)) {
+        const path = cfgPathOf(rawMembers[id])
+        if (path.length > 0) members[id] = path
+      }
+      const order = (Array.isArray(v.workspaceOrder) ? v.workspaceOrder : []).filter((id) => typeof id === 'string' && id !== '')
+      return { groups, members, order, active: groups.length > 0 || Object.keys(members).length > 0 }
+    }
+
+    function buildTree(items, groupMode, explicitWs, folderOrder, wsGroups) {
       const list = items || []
       // Issue #7: 'disk' nests by disk only, 'disk-slash' adds the name
       // layer on top (the historical workspaceSlash-on shape), 'slash' runs
       // the name layer WITHOUT any disk nesting — an empty parent map puts
       // every workspace at the root level where "/" segments group them.
-      const slashOn = groupMode !== 'disk'
+      const cfg = wsGroups && wsGroups.active ? wsGroups : null
+      // Settings groups replace the title layer: when the Config declares any,
+      // the name layer is on and fed from it, and titles are never split.
+      const slashOn = groupMode !== 'disk' || cfg !== null
       const diskOn = groupMode !== 'slash'
       const diskParentOf = diskOn ? diskParentMapOf(list) : new Map()
       const childrenOf = new Map()
@@ -845,6 +889,10 @@ window.__ModuleLoader__.load({
                 // new child group must be filed under in folders.ws.
                 scope: idPrefix,
               }
+              if (cfg) {
+                const declared = cfg.groups.find((g) => g.key === key)
+                if (declared && declared.color) next.color = declared.color
+              }
               byPath.set(key, next)
               node.folders.push(next)
             }
@@ -855,11 +903,17 @@ window.__ModuleLoader__.load({
         // Declared empty groups land BEFORE the members: a declared path that
         // also carries members is the same node either way (ensure is
         // idempotent), and declaring first means an empty one still renders.
-        if (slashOn) {
+        if (cfg) {
+          // Settings-declared groups live at the top of the tree.
+          if (idPrefix === '') for (const g of cfg.groups) ensure(g.path)
+        } else if (slashOn) {
           for (const segs of explicitSegsOf(explicitWs, idPrefix)) ensure(segs)
         }
         for (const workspace of wsList) {
-          const segs = splitTitleSegs(workspace.title)
+          const fullTitle = String(workspace.title || '')
+          const segs = cfg
+            ? [...(cfg.members[workspace.workspaceId] || []), fullTitle || basename(workspace.path) || String(workspace.workspaceId || '')]
+            : splitTitleSegs(workspace.title)
           const folderPath = segs.slice(0, -1).join('/')
           const leaf = segs.length > 0 ? segs[segs.length - 1] : (basename(workspace.path) || String(workspace.title || '') || String(workspace.workspaceId || ''))
           const subList = childrenOf.get(workspace.workspaceId)
@@ -906,8 +960,29 @@ window.__ModuleLoader__.load({
           const list = folderOrder[parentKey]
           return Array.isArray(list) ? list : null
         }
+        // Settings order for one level: declared child groups in Config order,
+        // then member workspaces in workspaceOrder. The browser-local drag
+        // order (folderOrder) still wins where it has an opinion; settings
+        // tokens it does not mention follow it.
+        const cfgOrderOf = (node) => {
+          if (!cfg) return null
+          const segs = node.path ? node.path.split('/') : []
+          const tokens = []
+          for (const g of cfg.groups) {
+            if (g.path.length <= segs.length || !segs.every((seg, i) => g.path[i] === seg)) continue
+            const name = g.path[segs.length]
+            if (!tokens.includes(name)) tokens.push(name)
+          }
+          const here = new Set(node.workspaces.map((w) => w.workspaceId))
+          for (const id of cfg.order) if (here.has(id)) tokens.push('w:' + id)
+          return tokens
+        }
         const sortRec = (node, parentKey) => {
-          const order = orderOf(parentKey)
+          const local = orderOf(parentKey)
+          const fromCfg = cfgOrderOf(node)
+          const order = fromCfg && fromCfg.length
+            ? [...(local || []), ...fromCfg.filter((token) => !(local || []).includes(token))]
+            : local
           const names = order
             ? order.filter((token) => typeof token === 'string' && token !== '' && !token.startsWith('w:'))
             : null
@@ -992,7 +1067,7 @@ window.__ModuleLoader__.load({
         folders: [],
         workspaces: [],
       }
-      : { kind: 'folder', idPath: chain.idPath, scope: chain.scope, path: chain.path, name: chain.segs.join('/'), folders: chain.folders, workspaces: chain.workspaces }
+      : { kind: 'folder', idPath: chain.idPath, scope: chain.scope, path: chain.path, name: chain.segs.join('/'), color: chain.color, folders: chain.folders, workspaces: chain.workspaces }
 
     function compressTree(node) {
       const folders = (node.folders || []).map(compressTree)
@@ -1008,6 +1083,7 @@ window.__ModuleLoader__.load({
           path: child.path,
           segs: [node.name].concat(child.segs || []),
           pure: child.pure,
+          color: child.color || node.color,
           workspace: child.workspace,
           folders: child.folders,
           workspaces: child.workspaces,
@@ -1018,7 +1094,7 @@ window.__ModuleLoader__.load({
       }
       // Chain top (multiple children, or a mix): children are materialised
       // relative to this node; this node itself keeps its single name.
-      return { kind: 'folder', idPath: node.idPath, scope: node.scope, path: node.path, segs: [node.name], folders: folders.map(materializeChain), workspaces }
+      return { kind: 'folder', idPath: node.idPath, scope: node.scope, path: node.path, segs: [node.name], color: node.color, folders: folders.map(materializeChain), workspaces }
     }
 
     /* ============================== styles ============================ */
@@ -2150,7 +2226,8 @@ window.__ModuleLoader__.load({
         // until hover, swapping in for the folder glyph; the arrow spins
         // open with the row.
         E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active') }, iconChild),
+        // Settings groups may carry a colour (Config `groups[].color`): it tints the folder glyph.
+        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active'), style: node.color ? { color: node.color } : undefined }, iconChild),
         // A row that already carries a custom label glow breathes in sync.
         E('span', { className: cls('bw-row-label', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text') }, node.name),
         total > 0 ? E('span', { className: 'bw-row-count' }, String(total)) : null,
@@ -3459,6 +3536,11 @@ window.__ModuleLoader__.load({
       const pickerFolderOrder = typeof useStore === 'function'
         ? useStore(state => (state && state.folderOrder) || EMPTY_FOLDERS)
         : EMPTY_FOLDERS
+      // Same settings-declared workspace groups as the sidebar.
+      const pickerCfgStore = bindingStore || NULL_CONFIG_STORE
+      const pickerCfgSnapshot = React.useSyncExternalStore(pickerCfgStore.subscribe, pickerCfgStore.getSnapshot)
+      const pickerCfgValue = pickerCfgSnapshot && pickerCfgSnapshot.value
+      const pickerWsGroups = React.useMemo(() => normalizeWorkspaceGroups(pickerCfgValue), [pickerCfgValue])
       // Occupancy is the only reactive fact here: the ledger read re-runs on
       // every render, so the count just forces the re-render when the shipped
       // occupant loads or unloads (its identity is stable while occupied).
@@ -3480,10 +3562,10 @@ window.__ModuleLoader__.load({
       // Same construction the sidebar runs (buildTree + optional chain
       // compression), so both surfaces answer the same view options.
       const tree = React.useMemo(() => {
-        const built = buildTree(items, groupMode, wsFolders, pickerFolderOrder)
+        const built = buildTree(items, groupMode, wsFolders, pickerFolderOrder, pickerWsGroups)
         if (!compactChains) return built
         return { ...built, folders: built.folders.map((f) => materializeChain(compressTree(f))), workspaces: built.workspaces }
-      }, [items, groupMode, wsFolders, pickerFolderOrder, compactChains])
+      }, [items, groupMode, wsFolders, pickerFolderOrder, compactChains, pickerWsGroups])
 
       const rows = React.useMemo(() => {
         const out = []
@@ -3491,7 +3573,7 @@ window.__ModuleLoader__.load({
         // chooser, this picker): "workspaces" keeps the name tree whenever a
         // name layer is on — only a purely disk flat view or 'flat' collapses.
         const flatMode = groupBy === 'flat'
-          || (groupBy === 'workspace' && groupMode === 'disk')
+          || (groupBy === 'workspace' && groupMode === 'disk' && !pickerWsGroups.active)
         const isFolded = (key) => folded[key] === true
         const toggle = (key) => {
           setFolded((prev) => {
@@ -3726,6 +3808,11 @@ window.__ModuleLoader__.load({
       const list = useSessions(s => s)
       const serviceSnapshot = React.useSyncExternalStore(bindingStore.subscribe, bindingStore.getSnapshot)
       const serviceBindings = serviceSnapshot.value && serviceSnapshot.value.serviceSessions || {}
+      // Workspace groups from settings (see normalizeWorkspaceGroups). Memoised
+      // on the Config value so the tree only rebuilds when the Config changes.
+      const wsGroupsValue = serviceSnapshot.value
+      const wsGroups = React.useMemo(() => normalizeWorkspaceGroups(wsGroupsValue), [wsGroupsValue])
+      const cfgWritable = serviceSnapshot.status === 'ready' && serviceSnapshot.writable === true
       const batchRunner = React.useRef(null)
       if (!batchRunner.current) batchRunner.current = operations.createRunner()
       const mutationState = React.useRef(null)
@@ -3765,7 +3852,87 @@ window.__ModuleLoader__.load({
       const workspaceGroupMode = useStore
         ? workspaceGroupModeOf(useStore(s => s.workspaceGroupMode), useStore(s => s.workspaceTitleSlash))
         : 'disk'
-      const workspaceSlash = workspaceGroupMode !== 'disk'
+      // Workspace groups come from settings (cfgMode) whenever the Config
+      // declares any, or when no "/" title mode is chosen and the Config is
+      // writable -- then the group UI writes the Config, never titles.
+      // `workspaceSlash` keeps its meaning "the workspace name layer is
+      // present", so every existing gate covers both sources.
+      const workspaceTitleSlash = workspaceGroupMode !== 'disk'
+      const cfgMode = wsGroups.active || (!workspaceTitleSlash && cfgWritable)
+      const workspaceSlash = workspaceTitleSlash || cfgMode
+      // ---- writes to the settings groups (cfgMode only) ----
+      // Every write is one revision-guarded ConfigForm mutation; the tree
+      // re-renders from the Config snapshot, never from a local echo.
+      const cfgValue = () => (bindingStore.getSnapshot().value || {})
+      const cfgRawGroups = () => (Array.isArray(cfgValue().groups) ? cfgValue().groups : [])
+      const cfgRawMembers = () => {
+        const v = cfgValue().workspaceGroups
+        return v && typeof v === 'object' ? v : {}
+      }
+      /** A typed group path ("Workain/ROAST", quotes allowed) as literal segments. */
+      const cfgInputSegs = (raw) => splitTitleSegs(normPath(String(raw || ''))).map(cfgSegOf).filter((seg) => seg !== '')
+      const cfgKeyOf = (segs) => segs.join('/')
+      const cfgHasPrefix = (path, prefix) => prefix.length > 0 && path.length >= prefix.length && prefix.every((seg, i) => path[i] === seg)
+      const cfgWithGroup = (groups, segs) => (segs.length === 0 || groups.some((g) => cfgKeyOf(cfgPathOf(g && g.path)) === cfgKeyOf(segs))
+        ? groups
+        : [...groups, { path: segs }])
+      const cfgWrite = (ops) => Promise.resolve().then(() => {
+        if (!cfgWritable) throw new Error(t('cfgGroups.readOnly'))
+        return bindingStore.mutate(ops)
+      })
+      /** Put one workspace into a group (segs) or take it out of every group ([]). */
+      const cfgSetWorkspaceGroup = (workspaceId, segs) => {
+        const groups = cfgRawGroups()
+        const nextGroups = cfgWithGroup(groups, segs)
+        const ops = [segs.length > 0
+          ? { op: 'set', path: ['workspaceGroups', workspaceId], value: segs }
+          : { op: 'unset', path: ['workspaceGroups', workspaceId] }]
+        if (nextGroups !== groups) ops.push({ op: 'set', path: ['groups'], value: nextGroups })
+        return cfgWrite(ops)
+      }
+      /** Rename or move a group: every declaration and membership under oldSegs moves under newSegs. */
+      const cfgMoveGroup = (oldSegs, newSegs) => {
+        if (oldSegs.length === 0 || newSegs.length === 0 || cfgKeyOf(oldSegs) === cfgKeyOf(newSegs)) return Promise.resolve()
+        const swap = (path) => [...newSegs, ...path.slice(oldSegs.length)]
+        const seen = new Set()
+        const groups = []
+        let touched = false
+        for (const g of cfgRawGroups()) {
+          const path = cfgPathOf(g && g.path)
+          const next = cfgHasPrefix(path, oldSegs) ? swap(path) : path
+          if (next !== path) touched = true
+          const key = cfgKeyOf(next)
+          if (seen.has(key)) continue
+          seen.add(key)
+          groups.push(next === path ? g : { ...g, path: next })
+        }
+        const ops = []
+        const members = cfgRawMembers()
+        for (const id of Object.keys(members)) {
+          const path = cfgPathOf(members[id])
+          if (cfgHasPrefix(path, oldSegs)) ops.push({ op: 'set', path: ['workspaceGroups', id], value: swap(path) })
+        }
+        if (!touched && ops.length === 0) return Promise.resolve()
+        ops.unshift({ op: 'set', path: ['groups'], value: cfgWithGroup(groups, touched ? [] : newSegs) })
+        return cfgWrite(ops)
+      }
+      /** Declare a new (possibly empty) group. */
+      const cfgAddGroup = (segs) => {
+        const groups = cfgRawGroups()
+        const next = cfgWithGroup(groups, segs)
+        return next === groups ? Promise.resolve() : cfgWrite([{ op: 'set', path: ['groups'], value: next }])
+      }
+      /** Remove an empty group's declaration (and its declared descendants). */
+      const cfgRemoveGroup = (segs) => cfgWrite([{ op: 'set', path: ['groups'],
+        value: cfgRawGroups().filter((g) => !cfgHasPrefix(cfgPathOf(g && g.path), segs)) }])
+      /** Move a workspace to a name-layer folder: Config in cfgMode, a title rename otherwise. */
+      const relocateWorkspace = (workspaceId, folderPath, newTitle) => (cfgMode
+        ? cfgSetWorkspaceGroup(workspaceId, folderPath ? folderPath.split('/') : [])
+        : renameWorkspace(workspaceId, newTitle))
+      /** Current group of a move target, as the dialog's initial text. */
+      const groupInitialOf = (target) => (cfgMode && target.kind === 'workspace'
+        ? (wsGroups.members[target.id] || []).join('/')
+        : (target.allowGroups === false ? '' : groupPrefixOf(target.title)))
       // Collapsible Ungrouped block (v0.21.0, issue #6); default open.
       const ungroupedOpen = useStore ? (useStore(s => s.ungroupedOpen) !== false) : true
       // Progressive listing (v0.21.0, issue #8): 0 means unlimited (default).
@@ -4327,10 +4494,10 @@ window.__ModuleLoader__.load({
         // user enabled one (workspaceGroupMode !== 'disk'). A plain buildTree
         // mode of 'slash' expresses exactly that: name groups at the root,
         // every workspace at the top, entry.sub always null.
-        const treeMode = groupBy === 'workspace' && workspaceGroupMode !== 'disk'
+        const treeMode = groupBy === 'workspace' && (workspaceGroupMode !== 'disk' || wsGroups.active)
           ? 'slash'
           : workspaceGroupMode
-        const built = buildTree(items, treeMode, wsFolders, folderOrderMap)
+        const built = buildTree(items, treeMode, wsFolders, folderOrderMap, wsGroups)
         if (!compactChains) return built
         const folders = built.folders.map((f) => materializeChain(compressTree(f)))
         // v0.36.5: keep the MIXED root sequence across chain compression —
@@ -4342,7 +4509,7 @@ window.__ModuleLoader__.load({
           ? built.seq.map((item) => item.kind === 'folder' ? { kind: 'folder', node: byName.get(item.node.name) || item.node } : item)
           : built.seq
         return { ...built, folders, workspaces: built.workspaces, seq }
-      }, [items, compactChains, groupBy, workspaceGroupMode, wsFolders, folderOrderMap])
+      }, [items, compactChains, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, wsGroups])
       // UNCOMPRESSED tree, for the new-group dialog only. compressTree merges a
       // single-child chain into one row that stands for BOTH a group and the
       // workspace under it — fine for drawing, useless for choosing a
@@ -4353,10 +4520,11 @@ window.__ModuleLoader__.load({
       // new-group dialog must mirror the hierarchy the user actually sees.
       const rawTree = React.useMemo(() => buildTree(
         items,
-        groupBy === 'workspace' && workspaceGroupMode !== 'disk' ? 'slash' : workspaceGroupMode,
+        groupBy === 'workspace' && (workspaceGroupMode !== 'disk' || wsGroups.active) ? 'slash' : workspaceGroupMode,
         wsFolders,
         folderOrderMap,
-      ), [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap])
+        wsGroups,
+      ), [items, groupBy, workspaceGroupMode, wsFolders, folderOrderMap, wsGroups])
       // Disk-layer ancestry for drag semantics (same derivation as buildTree).
       const diskParentMap = React.useMemo(() => diskParentMapOf(items), [items])
 
@@ -4728,6 +4896,12 @@ window.__ModuleLoader__.load({
        */
       const collectGroupPaths = (kind) => {
         const paths = new Set()
+        if (cfgMode && kind === 'workspace') {
+          const addAll = (segs) => { for (let i = 1; i <= segs.length; i += 1) paths.add(segs.slice(0, i).join('/')) }
+          for (const g of wsGroups.groups) addAll(g.path)
+          for (const id of Object.keys(wsGroups.members)) addAll(wsGroups.members[id])
+          return [...paths].sort()
+        }
         const addPrefixes = (title) => {
           const segs = splitTitleSegs(String(title || ''))
           for (let i = 1; i < segs.length; i += 1) paths.add(segs.slice(0, i).join('/'))
@@ -4785,7 +4959,7 @@ window.__ModuleLoader__.load({
         // v0.36.11: "workspaces" + an enabled name layer shows a root-level
         // name tree — mirror it instead of claiming there is no hierarchy.
         const treeView = groupBy === 'workspace-tree'
-          || (groupBy === 'workspace' && workspaceGroupMode !== 'disk')
+          || (groupBy === 'workspace' && (workspaceGroupMode !== 'disk' || wsGroups.active))
         if (kind === 'workspace') {
           // "Top level" IS a real target here (a group at the root of the
           // workspace tree), so it is a node like any other.
@@ -4884,6 +5058,17 @@ window.__ModuleLoader__.load({
        */
       const submitGroupMove = (target, rawGroup) => {
         if (!target) { setDialog(null); return }
+        if (cfgMode && (target.kind === 'workspace' || target.kind === 'folder')) {
+          const segs = cfgInputSegs(rawGroup)
+          const write = target.kind === 'workspace'
+            ? cfgSetWorkspaceGroup(target.id, segs)
+            : (() => {
+              const oldSegs = String(target.path || '').split('/').filter((seg) => seg !== '')
+              return cfgMoveGroup(oldSegs, [...segs, oldSegs[oldSegs.length - 1]])
+            })()
+          write.then(() => setDialog(null)).catch(fail)
+          return
+        }
         const group = normPath(String(rawGroup || ''))
         const leaf = target.allowGroups === false ? String(target.title || '') : leafOf(target.title)
         const safe = target.kind === 'session' ? leafForGroup(leaf, target.allowGroups === false) : leaf
@@ -5056,7 +5241,10 @@ window.__ModuleLoader__.load({
           // folderPath '' — carrying that would make move-into / cross-folder
           // drops rebuild titles like "x/group/workspace". The real leaf and
           // folder keep every drop target's rename correct.
-          const segs = splitTitleSegs(workspace.title)
+          // Settings groups: the whole title is the leaf, the Config path the folder.
+          const segs = cfgMode
+            ? [...(wsGroups.members[workspace.workspaceId] || []), String(workspace.title || workspace.leaf || workspace.workspaceId)]
+            : splitTitleSegs(workspace.title)
           const sourceLeaf = segs.length > 0 ? segs[segs.length - 1] : (workspace.leaf || String(workspace.workspaceId))
           // ...unless the name layer is OFF: the tree then renders no groups at
           // all, so reporting a folder here would make every drop look like a
@@ -5597,7 +5785,7 @@ window.__ModuleLoader__.load({
           ? Promise.resolve()
           : Promise.resolve().then(() => {
             const newTitle = targetFolder !== '' ? targetFolder + '/' + source.leaf : source.leaf
-            return renameWorkspace(source.workspaceId, newTitle)
+            return relocateWorkspace(source.workspaceId, targetFolder, newTitle)
           })
         const anchor = !sameDisk
           ? undefined
@@ -5658,7 +5846,7 @@ window.__ModuleLoader__.load({
         const newTitle = levelNamePath !== '' ? levelNamePath + '/' + source.leaf : source.leaf
         const sameNameLevel = (source.folderPath || '') === levelNamePath
         Promise.resolve()
-          .then(() => (sameNameLevel ? Promise.resolve() : renameWorkspace(source.workspaceId, newTitle)))
+          .then(() => (sameNameLevel ? Promise.resolve() : relocateWorkspace(source.workspaceId, levelNamePath, newTitle)))
           .then(() => insertWorkspaceBefore(source.workspaceId, anchor))
           .then(() => {
             // The level token is always a GROUP token: a workspace row dropped on
@@ -5679,7 +5867,7 @@ window.__ModuleLoader__.load({
         if (source.folderPath === folderPath) return
         const newTitle = folderPath !== '' ? folderPath + '/' + source.leaf : source.leaf
         Promise.resolve()
-          .then(() => renameWorkspace(source.workspaceId, newTitle))
+          .then(() => relocateWorkspace(source.workspaceId, folderPath, newTitle))
           .then(() => insertWorkspaceBefore(source.workspaceId))
           .catch(fail)
       }
@@ -6056,6 +6244,16 @@ window.__ModuleLoader__.load({
         },
       })
       const previewGroup = async (kind, target, nextPath, afterSuccess) => {
+        if (kind === 'workspace' && cfgMode) {
+          // Settings groups: no title plan to preview -- one Config write.
+          const oldSegs = String(target.path || '').split('/').filter((seg) => seg !== '')
+          try {
+            await cfgMoveGroup(oldSegs, cfgInputSegs(nextPath))
+            if (typeof afterSuccess === 'function') afterSuccess()
+            setDialog(null)
+          } catch (error) { fail(error) }
+          return
+        }
         if (batchRunner.current.busy) { setErrorText(t('batch.busy')); return }
         try {
           const prepared = await planner.prepareWithTitles(kind, target, nextPath, afterSuccess)
@@ -6785,7 +6983,7 @@ window.__ModuleLoader__.load({
             : kind === 'workspace' ? { kind: 'workspace', id: payload.workspaceId, title: payload.title || payload.leaf }
               : kind === 'session' ? { kind: 'session', id: payload.id, title: payload.title, allowGroups: payload.allowGroups !== false }
                 : { kind: 'sgroup', path: payload.path, title: payload.path, workspaceId: payload.workspaceId }
-          setDialog({ kind: 'group-move', target, initial: target.allowGroups === false ? '' : groupPrefixOf(target.title), groupPaths: collectGroupPaths(target.kind) })
+          setDialog({ kind: 'group-move', target, initial: groupInitialOf(target), groupPaths: collectGroupPaths(target.kind) })
         }
         else if (kind === 'folder' && id === 'rename-folder') setDialog({ kind: 'folder-rename', target: payload })
         else if (kind === 'folder' && id === 'delete-folder') setDialog({ kind: 'folder-delete', path: payload.path, scope: payload.scope, name: payload.name })
@@ -6842,7 +7040,7 @@ window.__ModuleLoader__.load({
           setDialog({
             kind: 'group-move',
             target,
-            initial: allowGroups ? groupPrefixOf(target.title) : '',
+            initial: allowGroups ? groupInitialOf(target) : '',
             groupPaths: collectGroupPaths(kind),
           })
         },
@@ -6877,7 +7075,7 @@ window.__ModuleLoader__.load({
           // The "/" hint only tells the truth while the name layer is ON; with
           // workspaces rendering disk-only it would advertise grouping that is
           // switched off.
-          hint: workspaceSlash ? t('ws.rename.hint') : null,
+          hint: workspaceTitleSlash && !cfgMode ? t('ws.rename.hint') : null,
           initial: dialog.workspace.title || dialog.workspace.leaf,
           onConfirm: (v) => submitWorkspaceRename(dialog.workspace, v),
           onClose: () => { settleWorkspaceRequest(); setDialog(null) },
@@ -6890,7 +7088,13 @@ window.__ModuleLoader__.load({
           key: 'folder-delete',
           title: t('group.delete.title'),
           body: t('group.delete.body', { name: dialog.name }),
-          onConfirm: () => { actions.removeFolder('workspace', dialog.scope, dialog.path); setDialog(null) },
+          onConfirm: () => {
+            if (cfgMode) {
+              cfgRemoveGroup(String(dialog.path || '').split('/').filter((seg) => seg !== '')).then(() => setDialog(null)).catch(fail)
+              return
+            }
+            actions.removeFolder('workspace', dialog.scope, dialog.path); setDialog(null)
+          },
           onClose: () => setDialog(null),
           t,
         })
@@ -6965,7 +7169,7 @@ window.__ModuleLoader__.load({
         if (dialog.kind === 'folder-rename') return E(TextDialog, {
           key: 'folder-rename',
           title: t('folder.rename.title'),
-          hint: t('folder.rename.hint'),
+          hint: cfgMode ? null : t('folder.rename.hint'),
           initial: dialog.target.path,
           onConfirm: (v) => submitFolderRename(dialog.target, v),
           onClose: () => setDialog(null),
@@ -6980,7 +7184,13 @@ window.__ModuleLoader__.load({
           // layers live the switch below decides, so the generic wording is
           // accurate there and only there.
           label: newGroupLabel(),
-          onConfirm: (kind, scope, path) => { actions.addFolder(kind, scope, path); setDialog(null) },
+          onConfirm: (kind, scope, path) => {
+            if (kind === 'workspace' && cfgMode) {
+              cfgAddGroup(cfgInputSegs(path)).then(() => setDialog(null)).catch(fail)
+              return
+            }
+            actions.addFolder(kind, scope, path); setDialog(null)
+          },
           onClose: () => setDialog(null),
           t,
         })
