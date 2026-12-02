@@ -1,6 +1,6 @@
 /** Bulk writes are sequential and non-atomic: preview and explicit outcome report. MIT. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.batch-ui.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.batch-ui.js',
   factory: (require) => {
     const React = require('react'), E = React.createElement
     const ui = require('@deepseek-ai/dsh-client-ui-primitives')

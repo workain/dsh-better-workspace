@@ -80,8 +80,18 @@ Session titles nest on `/` too (e.g. `test1/plugin maintenance`). Session groups
 ## Install
 
 ```bash
-dsh plugin --profile web add dsh-better-workspace
+dsh plugin --profile web add @workain/dsh-better-workspace
 ```
+
+**Workain fork:** the package is `@workain/dsh-better-workspace` (the unscoped `dsh-better-workspace` is upstream's). To migrate from the old package, stop the Host and run:
+
+```bash
+dsh plugin --profile web remove dsh-better-workspace
+dsh plugin --profile web add @workain/dsh-better-workspace
+node "$DSH_HOME/profiles/web/node_modules/@workain/dsh-better-workspace/scripts/migrate-profile.mjs" "$DSH_HOME/profiles/web"
+```
+
+The last step renames the saved settings row in the profile's `cordis.patch.yml` to the new package name; without it the saved settings no longer apply.
 
 Plain JavaScript, zero build, zero npm dependencies (dsh client baseline modules only). Restart DSH after installing.
 

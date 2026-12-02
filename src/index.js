@@ -8,7 +8,7 @@
  */
 import { registerTitleSource } from './title-source.js'
 
-export const name = 'dsh-better-workspace'
+export const name = '@workain/dsh-better-workspace'
 
 /**
  * The schemastery module, resolved LAZILY: it is a PEER, so a profile whose

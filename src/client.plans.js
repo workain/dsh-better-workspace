@@ -1,6 +1,6 @@
 /** Exact group plans, independent of archive/search/age/limit presentation. MIT. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.plans.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.plans.js',
   factory: () => {
     const sessionRows = (workspace, list, allowed) => (workspace.sessionIds || []).flatMap(id => {
       const s = list && list.byId && list.byId[id]

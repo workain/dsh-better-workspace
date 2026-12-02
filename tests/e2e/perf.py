@@ -11,7 +11,7 @@ REPO=Path(__file__).resolve().parents[2]
 async def main():
     sdk=Path(os.environ['BW_SDK'])
     entry=(REPO/'src/client.js').read_text()
-    entry=entry.replace("      name: 'dsh-better-workspace',\n      // The list stays", "      helpers: {buildTree, WorkspaceRow},\n      name: 'dsh-better-workspace',\n      // The list stays")
+    entry=entry.replace("      name: '@workain/dsh-better-workspace',\n      // The list stays", "      helpers: {buildTree, WorkspaceRow},\n      name: '@workain/dsh-better-workspace',\n      // The list stays")
     async with async_playwright() as p:
         browser=await p.chromium.launch(headless=True)
         try:

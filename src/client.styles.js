@@ -9,7 +9,7 @@
  * match /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace',
+  id: '@workain/dsh-better-workspace',
   chunk: 'client.styles.js',
   factory: () => {
     const CSS_TEXT = [

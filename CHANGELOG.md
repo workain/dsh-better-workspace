@@ -3,6 +3,19 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.41.0-workain.16-scoped.2 — 2026-12-02
+
+- fix (ROAST PR #5, B1): saved settings now survive the package swap. dsh stores a settings write as a profile `cordis.patch.yml` row `{ id: better-workspace, name: <package>, config }` and matches it by `name`. After remove/add the old row stopped applying, and the first write appended a second row. The new script `scripts/migrate-profile.mjs`, which ships in the package, rewrites that row's `name` in place. It is line-based, so comments and `!!js` survive; it writes a backup; it is idempotent; and it refuses (exit 2) when both rows already exist, unless given `--keep=legacy` or `--keep=current`. Run it with the Host stopped.
+- test: `tests/migrate-profile.mjs` covers the file forms. `tests/e2e/migrate.py` uses real `dsh plugin add/remove`: settings written under the old package, a control run that reads them back empty, migration with the shipped script, the settings read back, one row after the next write, and idempotence.
+- docs: the README install lines name the scoped package and give the migration steps; AGENTS.md names the scoped settings key.
+
+## v0.41.0-workain.16-scoped.1 — 2026-12-02
+
+- chore: the Workain fork is now the scoped package `@workain/dsh-better-workspace`. The unscoped npm name `dsh-better-workspace` belongs to the upstream project (KannaKuron, 0.47.x); under that name, Plugins → Update could replace this fork with upstream, and a gateway can't pin the fork as `name@exact-version`.
+- Every identity the host matches against the package name moves with it: `package.json` name, the `cordis.patch.yml` insert `name`, the profile bundle entry written by `dsh plugin add`, every client `__ModuleLoader__.load` id (the boot graph resolves chunks as `<package>/<chunk>`), the `plugins.bundle.config` key, the client plugin name, and the typert remote's `package`/descriptor id.
+- Unchanged: the insert id `better-workspace`, so saved row settings such as `serviceSessions` and appearance carry over; the browser view store key `dsh.betterWorkspace.view.v1`; the `dsh.plugin.json` id; and log prefixes.
+- Migration for an existing profile: `dsh plugin --profile <p> remove dsh-better-workspace`, then `dsh plugin --profile <p> add @workain/dsh-better-workspace@<version>`. Never keep both installed: they register the same slots. (Superseded in scoped.2: the saved settings row also needs `scripts/migrate-profile.mjs`.)
+
 ## v0.41.0-workain.15-guard512.2 — 2026-11-25
 
 - fix: preserve the concurrently installed GUARD-510 sidebar badge changes: indicators remain beside session titles during hover/menu actions and observe lazy slot registration. Combined with the new-group UI below; no Telegram settings or links change.

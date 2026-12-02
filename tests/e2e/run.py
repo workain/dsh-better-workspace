@@ -255,8 +255,8 @@ def main():
     catalog = root / 'synthetic-catalog'; catalog.mkdir()
     profile = home / '.dsh/profiles/web'; profile.mkdir(parents=True)
     link_modules(sdk, profile / 'node_modules')
-    package = profile / 'node_modules/dsh-better-workspace'; package.mkdir()
-    artifact = Path(os.environ['BW_ARTIFACT']).resolve() if os.environ.get('BW_ARTIFACT') else REPO / ('dsh-better-workspace-' + json.loads((REPO/'package.json').read_text())['version'] + '.tgz')
+    package = profile / 'node_modules/@workain/dsh-better-workspace'; package.mkdir(parents=True)
+    artifact = Path(os.environ['BW_ARTIFACT']).resolve() if os.environ.get('BW_ARTIFACT') else REPO / ('workain-dsh-better-workspace-' + json.loads((REPO/'package.json').read_text())['version'] + '.tgz')
     with tarfile.open(artifact) as tar:
         for member in tar.getmembers():
             assert member.name.startswith('package/') and '..' not in Path(member.name).parts
@@ -269,7 +269,7 @@ def main():
     assert original.count(marker) == 1
     entry.write_text(original.replace(marker, marker+" if (window.__bwTreeFault) throw Error('synthetic root fault');"))
     (profile / 'node_modules/bw-tree-fixture').symlink_to(REPO / 'tests/e2e/fixture')
-    (profile / 'package.json').write_text(json.dumps({'name':'bw-isolated-profile','private':True,'dependencies':{},'dsh':{'profile':{'bundles':['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','dsh-better-workspace']}}}))
+    (profile / 'package.json').write_text(json.dumps({'name':'bw-isolated-profile','private':True,'dependencies':{},'dsh':{'profile':{'bundles':['@deepseek-ai/dsh-base','@deepseek-ai/dsh-web-app','@workain/dsh-better-workspace']}}}))
     (profile / 'cordis.yml').write_text('[]\n')
     (profile / 'cordis.patch.yml').write_text('- insert:\n    - id: bw-tree-fixture\n      name: bw-tree-fixture\n      config:\n        root: '+str(catalog)+'\n')
     env = {'HOME':str(home),'DSH_HOME':str(home/'.dsh'),'TMPDIR':str(root),'LANG':'C.UTF-8','PATH':str(node.parent)+':/usr/bin:/bin','DSH_TELEMETRY_DISABLED':'1'}

@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace',
+  id: '@workain/dsh-better-workspace',
   chunk: 'client.group-create.js',
   factory: function () {
     /** Explicit group choice is a user title, not a display-only membership.

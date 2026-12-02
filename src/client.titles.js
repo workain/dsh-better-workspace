@@ -1,6 +1,6 @@
 /** Client assembly for the plugin-owned passive title Remote. MIT. */
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace', chunk: 'client.titles.js',
+  id: '@workain/dsh-better-workspace', chunk: 'client.titles.js',
   factory: () => {
     // The TypertSchema boundary requires parse(), not a non-baseline require.
     const codec = parse => ({ mode: 'strict', typeSymbol: 'BetterWorkspaceTitleRead', create: () => ({ parse }) })
@@ -8,8 +8,8 @@ window.__ModuleLoader__.load({
       if (!value || typeof value.workspaceId !== 'string' || !Array.isArray(value.sessionIds) || !value.sessionIds.length || value.sessionIds.length > 256 || value.sessionIds.some(id => typeof id !== 'string' || !id)) throw new Error('invalid-title-request')
       return { workspaceId: value.workspaceId, sessionIds: value.sessionIds }
     })
-    const contribution = { package: 'dsh-better-workspace', descriptors: [{
-      id: 'dsh-better-workspace/betterWorkspaceTitles/read', service: 'betterWorkspaceTitles', namespace: 'betterWorkspaceTitles', method: 'read',
+    const contribution = { package: '@workain/dsh-better-workspace', descriptors: [{
+      id: '@workain/dsh-better-workspace/betterWorkspaceTitles/read', service: 'betterWorkspaceTitles', namespace: 'betterWorkspaceTitles', method: 'read',
       invocation: { kind: 'direct' }, parameters: [{ name: 'request', wire: 'request', source: 'json', codec: request }],
       cancellation: { parameter: 'signal' }, result: codec(value => { if (!Array.isArray(value)) throw new Error('invalid-title-response'); return value }),
     }] }

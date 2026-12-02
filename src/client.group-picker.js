@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-better-workspace',
+  id: '@workain/dsh-better-workspace',
   chunk: 'client.group-picker.js',
   factory: function (require) {
     const React = require('react')

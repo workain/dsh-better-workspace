@@ -5,8 +5,8 @@ import { z } from 'zod'
 export const requestSchema = z.object({ workspaceId: z.string().min(1), sessionIds: z.array(z.string().min(1)).min(1).max(256) }).strict()
 const codec = schema => ({ mode: 'strict', typeSymbol: 'BetterWorkspaceTitleRead', create: () => schema })
 export const contribution = {
-  package: 'dsh-better-workspace', descriptors: [{
-    id: 'dsh-better-workspace/betterWorkspaceTitles/read', service: 'betterWorkspaceTitles',
+  package: '@workain/dsh-better-workspace', descriptors: [{
+    id: '@workain/dsh-better-workspace/betterWorkspaceTitles/read', service: 'betterWorkspaceTitles',
     namespace: 'betterWorkspaceTitles', method: 'read', invocation: { kind: 'direct' },
     parameters: [{ name: 'request', wire: 'request', source: 'json', codec: codec(requestSchema) }],
     cancellation: { parameter: 'signal' }, result: codec(z.array(z.object({
