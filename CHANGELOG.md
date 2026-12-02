@@ -3,6 +3,16 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.41.0-workain.17-wsgroups.2 — 2026-12-02
+
+- chore: rebased onto v0.41.0-workain.16-scoped.2 (the ROAST #5 B1 settings-row migration); wsgroups.1 was the same change on scoped.1.
+- test (ROAST #6, non-blocking 1): the Config write builders are now pure module-level helpers (`cfgSetWorkspaceGroupOps`, `cfgMoveGroupOps`, `cfgAddGroupOps`, `cfgRemoveGroupOps`). `tests/workspace-groups.mjs` applies their ops to a stored Config and checks that each action touches only what it owns: color, order, hcGroupId and unknown keys survive a rename; a move sets one membership; an unset removes one; three successive writes all survive. ROAST's surviving mutants M4, M5 and M6 are now killed.
+
+- feat: workspace groups come from settings instead of titles. The plugin's profile Config (row `better-workspace`) gains three keys: `groups` (ordered declarations: literal `path` segments, optional `color`, `order`, `hcGroupId`), `workspaceGroups` (dsh workspaceId → group path) and `workspaceOrder` (flat id order). This is the contract the harness-control importer writes; see `docs/workspace-groups-config.md`.
+- While either `groups` or `workspaceGroups` holds anything, the workspace name layer comes only from the Config and titles are never split (operator rule: names carry no hierarchy). Empty declared groups render, `color` tints the folder glyph, and order is groups by `order` then workspaces by `workspaceOrder`; a browser's own drag order still wins where it has one.
+- Config mode is also on in the default `disk` grouping mode whenever the Config is writable. There, *Move to group…*, drag into or out of a group, *Rename folder*, *New group* and *Delete group* write the Config through revision-guarded ConfigForm mutations; no workspace is renamed. The explicit "/" title modes keep their old behaviour while the Config holds no groups.
+- Session groups are unchanged and still title-encoded.
+- test: `tests/workspace-groups.mjs` covers normalisation, literal segments, ordering, empty-config parity, colour through chain compression and the revision-guarded mutation. Browser check on dsh 0.2.2-rc.5: an importer-shaped Config renders, and UI move and rename persist to the profile Config.
 ## v0.41.0-workain.16-scoped.2 — 2026-12-02
 
 - fix (ROAST PR #5, B1): saved settings now survive the package swap. dsh stores a settings write as a profile `cordis.patch.yml` row `{ id: better-workspace, name: <package>, config }` and matches it by `name`. After remove/add the old row stopped applying, and the first write appended a second row. The new script `scripts/migrate-profile.mjs`, which ships in the package, rewrites that row's `name` in place. It is line-based, so comments and `!!js` survive; it writes a backup; it is idempotent; and it refuses (exit 2) when both rows already exist, unless given `--keep=legacy` or `--keep=current`. Run it with the Host stopped.
