@@ -189,6 +189,31 @@ window.__ModuleLoader__.load({
       return C ? E(C, { size: size || 16 }) : null
     }
 
+    /**
+     * Custom emoji icon: the stored value keeps an explicit prefix so an
+     * arbitrary string can never be mistaken for a primitives glyph. Only a
+     * single pictographic run (ZWJ sequences and skin tones included) is
+     * accepted; unknown names keep degrading to no glyph as before.
+     */
+    const ICON_EMOJI_PREFIX = 'emoji:'
+    const emojiIconValue = (value) => {
+      if (typeof value !== 'string' || !value.startsWith(ICON_EMOJI_PREFIX)) return ''
+      return value.slice(ICON_EMOJI_PREFIX.length)
+    }
+    const isEmojiIcon = (value) => emojiIconValue(value) !== ''
+    const parseEmojiIcon = (raw) => {
+      const text = typeof raw === 'string' ? raw.trim() : ''
+      if (text === '' || text.length > 24 || /\s/.test(text)) return ''
+      let pictographic = false
+      for (const ch of text) {
+        const cp = ch.codePointAt(0)
+        if (cp === 0x200d || cp === 0xfe0e || cp === 0xfe0f || (cp >= 0x1f3fb && cp <= 0x1f3ff)) continue
+        if ((cp >= 0x1f000 && cp <= 0x1faff) || (cp >= 0x2600 && cp <= 0x27bf)) { pictographic = true; continue }
+        return ''
+      }
+      return pictographic ? text : ''
+    }
+
     const FALLBACK_UNITS = { minutes: 'm', hours: 'h', days: 'd', months: 'mo', years: 'y' }
     const timeLabel = (updatedAt, now, t) => {
       if (typeof ui.relativeTime !== 'function') return ''
@@ -506,32 +531,6 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The shipped schedule mark's seat occupant (dsh 0.1.7-rc.2:
-     * `sidebar.session.row.leading`, registered by
-     * @deepseek-ai/dsh-client-ui-schedule). rc.2 removed the list projection
-     * this plugin used to mirror the mark from and moved the mark into a seat
-     * DECLARED BY THE SHIPPED BROWSER — a shadowing entry cannot render another
-     * entry's child seat, so the occupant is read off the ledger and rendered
-     * inside our own row, exactly like the hero picker's directory-flow
-     * occupant. No occupant (the Schedule overlay is off) means no mark, which
-     * is the shipped default anyway.
-     */
-    const scheduleSeatOf = (slots) => {
-      try {
-        const entries = slots.entries('sidebar.session.row.leading')
-        const entry = entries && entries.length > 0 ? entries[0] : null
-        if (!entry || !entry.component || typeof entry.inject !== 'function') return null
-        return {
-          component: entry.component,
-          face: entry.inject(),
-          locale: typeof entry.locale === 'string' ? entry.locale : null,
-        }
-      } catch (error) {
-        return null
-      }
-    }
-
-    /**
      * Bind one ledger occupant's `hooks` compartment into the `use<Name>`
      * selector-hook props the slot renderer would synthesize (ui-slots
      * PropsHooks): the occupant was written against that contract, so it is
@@ -636,9 +635,20 @@ window.__ModuleLoader__.load({
      * titles. Groups are virtual (projection of names). Rows keep the Host
      * workspace.sessionIds (manual) order — drag-to-reorder must be visible.
      */
-    function buildSessionTree(rows, groupBySlash, explicitSess, groupScope) {
+    function buildSessionTree(rows, groupBySlash, explicitSess, groupScope, groupOrder) {
       const root = { path: '', name: '', groups: [], sessions: [] }
       const byPath = new Map([['', root]])
+      // Persisted sibling order (v0.44.0, issue #29): parentKey → group name
+      // list, the SAME shape as folderOrder's workspace levels. parentKey =
+      // groupScope (the workspace id) plus the parent group's path, so the
+      // root level of a workspace is its own namespace and can never collide
+      // with the workspace tree's folderOrder keys (those are idPrefixes).
+      const orderScope = groupScope == null ? '' : String(groupScope)
+      const orderOf = (parentPath) => {
+        if (!groupOrder || typeof groupOrder !== 'object') return null
+        const hit = groupOrder[orderScope + '|' + parentPath]
+        return Array.isArray(hit) ? hit : null
+      }
       // Slash grouping OFF (v0.13 view option): every row lands at the
       // root level and keeps its FULL title as the leaf — no levels.
       if (groupBySlash === false) {
@@ -672,8 +682,25 @@ window.__ModuleLoader__.load({
         const leaf = segs.length > 0 ? segs[segs.length - 1] : row.title
         ensure(segs.slice(0, -1)).sessions.push({ ...row, leaf })
       }
+      // v0.44.0 (issue #29): persisted sibling order wins, then the name
+      // sort. Names not listed yet (a group created after the last reorder)
+      // keep the alphabetical fallback and land AFTER the ordered ones, so a
+      // drag never silently reshuffles a group the user has never touched.
       const sortRec = (node) => {
-        node.groups.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+        const order = orderOf(node.path)
+        const sorted = node.groups.slice().sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+        if (order) {
+          const byName = new Map(sorted.map((g) => [g.name, g]))
+          const placed = []
+          for (const name of order) {
+            const hit = byName.get(name)
+            if (hit) { placed.push(hit); byName.delete(name) }
+          }
+          for (const group of sorted) if (byName.has(group.name)) placed.push(group)
+          node.groups = placed
+        } else {
+          node.groups = sorted
+        }
         for (const group of node.groups) sortRec(group)
       }
       sortRec(root)
@@ -712,6 +739,85 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Sibling group order, PURE (v0.44.0, issue #29). Mirrors the store's
+     * folderOrder semantics for the session tree:
+     * - the key namespaces the level: '<workspaceId>|<parent group path>' —
+     *   the workspace's ROOT level is '<workspaceId>|', so it can never
+     *   collide with a workspace-tree level key (those are idPrefixes);
+     * - an empty result returns null, never [], so callers can tell "no
+     *   stored order" (name sort) from "an explicitly empty order";
+     * - names persist verbatim: a group renamed on disk simply drops out of
+     *   the bucket on the next build, which is the shrink the caller commits.
+     */
+    function sessionGroupOrderKey(workspaceId, parentPath) {
+      return (workspaceId == null ? '' : String(workspaceId)) + '|' + (parentPath == null ? '' : String(parentPath))
+    }
+
+    /**
+     * Move `name` to just before / after `targetName` inside one level's
+     * name list (pure). Unknown target = append; the mover is always removed
+     * first, so re-dropping a row on itself is a no-op that still returns a
+     * list (callers may then skip the store write when unchanged).
+     */
+    function orderTokensWith(list, name, targetName, zone) {
+      // Re-dropping a row on itself must not move it: without this guard the
+      // mover is filtered out first, its own anchor then looks unknown, and the
+      // row silently jumps to the end of the level.
+      if (name === targetName) return Array.isArray(list) ? list.slice() : []
+      const next = (Array.isArray(list) ? list : []).filter((n) => n !== name)
+      const at = next.indexOf(targetName)
+      if (at === -1) next.push(name)
+      else next.splice(zone === 'after' ? at + 1 : at, 0, name)
+      return next
+    }
+
+    /**
+     * Drop `name` out of a level's list (pure). Used when a group is lifted
+     * INTO another parent or renamed away: the token must not survive in the
+     * level it no longer lives in, or its old neighbours keep a hole.
+     */
+    function orderTokensWithout(list, name) {
+      return (Array.isArray(list) ? list : []).filter((n) => n !== name)
+    }
+
+    /**
+     * Parent path of a session sub-group path (pure, v0.44.0 issue #29):
+     * 'a/b' -> 'a', 'a' -> '' (the workspace root level). Mirrors parentKeyOf
+     * for the workspace tree, but the session tree has no disk layer, so a
+     * group's parent is purely its own prefix — no idPrefix bookkeeping.
+     */
+    function sessionGroupParentPath(path) {
+      const text = String(path == null ? '' : path)
+      const cut = text.lastIndexOf('/')
+      return cut === -1 ? '' : text.slice(0, cut)
+    }
+
+    /** Leaf name of a session sub-group path (pure): 'a/b' -> 'b'. */
+    function sessionGroupLeafName(path) {
+      const text = String(path == null ? '' : path)
+      const cut = text.lastIndexOf('/')
+      return cut === -1 ? text : text.slice(cut + 1)
+    }
+
+    /**
+     * Re-prefix one member title when its group moves (pure, v0.44.0). The
+     * source prefix must MATCH exactly: a row that never lived in that group
+     * (an auto-titled row, which groupsAllowedFor keeps flat) comes back
+     * untouched, so a group move can never staple a prefix onto a session the
+     * user did not move. An empty `toPath` lifts the row to the root level.
+     */
+    function retitleGroupMember(title, fromPath, toPath) {
+      const text = String(title == null ? '' : title)
+      const from = String(fromPath == null ? '' : fromPath)
+      if (from === '') return text
+      const prefix = from + '/'
+      if (!text.startsWith(prefix)) return text
+      const rest = text.slice(prefix.length)
+      const to = String(toPath == null ? '' : toPath)
+      return to === '' ? rest : to + '/' + rest
+    }
+
+    /**
      * Build the hierarchy tree. Two orthogonal layers, the way the official
      * browser composes them:
      * - the DISK layer nests a workspace under its nearest registered
@@ -729,7 +835,12 @@ window.__ModuleLoader__.load({
      * two disk levels happen to hold same-named name groups.
      */
     const DISK_SEP = String.fromCharCode(92) // windows backslash
-    /** Normalize a disk path for prefix comparison: separators to "/", trailing separators stripped. */
+    /**
+     * Normalize a disk path for prefix comparison: separators to "/", trailing
+     * separators stripped, and Windows drive/UNC paths case-folded. The host
+     * canonicalizes realpaths, but the same directory can still arrive as
+     * C:/Repo vs c:/repo; POSIX stays case-sensitive.
+     */
     const normDiskPath = (p) => {
       const s = String(p || '')
       const windows = (s.length > 2 && s.charCodeAt(1) === 58 && (s.charAt(2) === '/' || s.charAt(2) === DISK_SEP))
@@ -737,7 +848,8 @@ window.__ModuleLoader__.load({
       const t = windows ? s.split(DISK_SEP).join('/') : s
       let end = t.length
       while (end > 0 && t.charAt(end - 1) === '/') end -= 1
-      return t.slice(0, end)
+      const trimmed = t.slice(0, end)
+      return windows ? trimmed.toLowerCase() : trimmed
     }
     /** Nearest registered ancestor workspace id per workspace (undefined at top level). */
     const diskParentMapOf = (items) => {
@@ -758,6 +870,25 @@ window.__ModuleLoader__.load({
         map.set(w.workspaceId, ownerPath !== undefined ? idByPath.get(ownerPath) : undefined)
       }
       return map
+    }
+    /**
+     * Nearest explicit workspace preset on the ANCESTOR chain (v0.45.0).
+     * Sibling name groups are not ancestors: only disk nesting carries a
+     * default down. The first override wins, so an outer workspace can set
+     * the default once and an inner workspace can break the link by storing
+     * its own entry.
+     */
+    const inheritedWorkspacePresetOf = (workspaceId, parentMap, overrides) => {
+      const explicit = overrides && typeof overrides === 'object' ? overrides : {}
+      let cursor = parentMap ? parentMap.get(workspaceId) : undefined
+      const seen = new Set()
+      while (cursor !== undefined && !seen.has(cursor)) {
+        seen.add(cursor)
+        const preset = explicit[cursor]
+        if (typeof preset === 'string' && preset !== '') return { presetId: preset, workspaceId: cursor }
+        cursor = parentMap.get(cursor)
+      }
+      return null
     }
     /**
      * The row entry the official 'workspace' grouping mode renders.
@@ -1200,9 +1331,22 @@ window.__ModuleLoader__.load({
     // rows the shipped watermark refuses to fold away. Idle rows beyond the
     // quota hide behind one overflow row; a lifted workspace renders
     // everything again.
+    //
+    // Two independent axes ride on top of that base:
+    //  - "extra" is the per-workspace progressive reveal (every "Show more"
+    //    adds SESSION_PREVIEW_STEP rows; Infinity = everything, the search
+    //    path); it widens whichever quota flavour is active.
+    //  - prefs.countActiveSessions swaps the legacy idle-row quota for a
+    //    TOTAL quota: attention-bearing and pinned rows consume the same
+    //    budget as idle ones instead of being free, so the number the user
+    //    configures is the number of rows the workspace actually shows.
+    const normalizeSessionLimit = (raw) => {
+      const n = Math.floor(Number(raw))
+      return Number.isFinite(n) && n > 0 ? Math.min(n, 500) : 0
+    }
+    const SESSION_PREVIEW_STEP = 5
     const SESSION_ATTENTION_WINDOW = 50
-    const limitSessionsForRender = (rows, limit, lifted, currentId) => {
-      if (!rows || !limit || lifted) return { rows: rows || [], hidden: 0 }
+    const legacySessionQuota = (rows, limit, currentId, extra = 0) => {
       const keep = []
       const idle = []
       let seen = 0
@@ -1213,8 +1357,50 @@ window.__ModuleLoader__.load({
         if (attention) keep.push(row)
         else idle.push(row)
       }
-      if (idle.length <= limit) return { rows, hidden: 0 }
-      return { rows: [...keep, ...idle.slice(0, limit)], hidden: idle.length - limit }
+      const visibleIdle = limit + extra
+      if (idle.length <= visibleIdle) return { rows, hidden: 0 }
+      return { rows: [...keep, ...idle.slice(0, visibleIdle)], hidden: idle.length - visibleIdle }
+    }
+
+    const limitSessionsForRender = (rows, limit, lifted, currentId, extra = 0, countActive) => {
+      if (!rows || !limit || lifted) return { rows: rows || [], hidden: 0 }
+      if (countActive !== true) return legacySessionQuota(rows, limit, currentId, extra)
+      const protectedSession = row =>
+        row.running || row.subagents > 0 || row.pinned || row.pending || row.completed || row.id === currentId
+      let fill = Math.max(0, limit + extra - rows.reduce(
+        (count, row) => count + (!row.blank && protectedSession(row) ? 1 : 0), 0,
+      ))
+      const visible = rows.filter(row => {
+        if (row.blank || protectedSession(row)) return true
+        if (fill === 0) return false
+        fill -= 1
+        return true
+      })
+      return { rows: visible, hidden: rows.length - visible.length }
+    }
+
+    function SessionLimitField({ limit, save, label, unlimited }) {
+      const [draft, setDraft] = React.useState(String(limit))
+      React.useEffect(() => { setDraft(String(limit)) }, [limit])
+      const n = Number(draft)
+      const valid = /^[0-9]{1,3}$/.test(draft) && Number.isInteger(n) && n >= 0 && n <= 500
+      return E('div', { className: 'bw-seg' },
+        ...[[0, unlimited], [5, '5'], [10, '10'], [25, '25']].map(([value, text]) =>
+          E('button', {
+            key: value, type: 'button', className: cls('bw-seg-btn', limit === value && 'bw-seg-btn-active'),
+            'aria-pressed': limit === value, onClick: () => { save(value); setDraft(String(value)) },
+          }, text)),
+        E('input', {
+          type: 'number', min: 0, max: 500, step: 1, value: draft,
+          'aria-label': label, 'aria-invalid': !valid,
+          onChange: event => setDraft(event.target.value),
+          onBlur: () => { if (valid) save(n); else setDraft(String(limit)) },
+          onKeyDown: event => {
+            if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
+          },
+          style: { width: '5em', marginInlineEnd: '0.5em' },
+        })
+      )
     }
 
     /**
@@ -1234,7 +1420,7 @@ window.__ModuleLoader__.load({
       // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
       // friendly (no cross-section reference), and the smoke suite asserts the
       // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -1293,6 +1479,18 @@ window.__ModuleLoader__.load({
           const clean = (Array.isArray(names) ? names : []).map((n) => String(n)).filter((n) => n !== '')
           if (clean.length === 0) delete d.folderOrder[key]
           else d.folderOrder[key] = clean
+        },
+        // Persisted SESSION-group order (v0.44.0, issue #29). Same shape as
+        // folderOrder but a separate bag on purpose: the two trees key their
+        // levels differently (workspace levels by idPrefix, session levels by
+        // '<workspaceId>|<parent group path>'), and two bags cannot collide
+        // when a workspace id happens to look like a folder path.
+        setSessionGroupOrder: (d, parentKey, names) => {
+          if (!d.sessionGroupOrder || typeof d.sessionGroupOrder !== 'object') d.sessionGroupOrder = {}
+          const key = String(parentKey == null ? '' : parentKey)
+          const clean = (Array.isArray(names) ? names : []).map((n) => String(n)).filter((n) => n !== '')
+          if (clean.length === 0) delete d.sessionGroupOrder[key]
+          else d.sessionGroupOrder[key] = clean
         },
         // Explicit (possibly EMPTY) groups, v0.17.0. A group has always been a
         // projection of "/" in member titles, so a group with no members simply
@@ -1406,16 +1604,13 @@ window.__ModuleLoader__.load({
         if (!summary || summary.blank) continue
         const title = summary.title
         if (typeof title !== 'string' || title === '') continue
+        // A user rename is authoritative: never graft a stale display onto it,
+        // and drop a display left by an earlier automatic rename (issue #25).
+        const userAuthored = titleSourceOf(summary) === 'user'
         const prev = byId[id]
-        if (prev && prev.title === title) continue
-        const source = summary && summary.projectionValues && typeof summary.projectionValues === 'object'
-          ? summary.projectionValues['betterWorkspace/titleSource'] : undefined
+        if (prev && prev.title === title && (!userAuthored || prev.display === undefined)) continue
         const base = prev ? (prev.display || prev.title) : undefined
-        // A user-authored title is authoritative: native grouping tools and the
-        // menu rename both deliberately remove the old display-only prefix.
-        // Provider titles may still graft a remembered group while the cold
-        // projection catches up, but a user rename must never resurrect it.
-        const grafted = source === 'user' ? undefined : graftTitleDisplay(base, title)
+        const grafted = userAuthored ? undefined : graftTitleDisplay(base, title)
         const entry = { title: title, at: now }
         if (grafted !== undefined) entry.display = grafted
         byId[id] = entry
@@ -1442,16 +1637,101 @@ window.__ModuleLoader__.load({
     const HOST_CONFIG_FIELDS = new Set(['compactChains', 'statusPulse', 'styling', 'appearance'])
     const scopeSet = (field, value) => {
       const scope = prefsScopeRef
-      if (!scope || typeof scope.set !== 'function') return
+      if (!scope || typeof scope.set !== 'function') return Promise.resolve(false)
       try {
-        Promise.resolve(scope.set(field, value)).catch((error) => {
-          console.warn('[dsh-better-workspace] host settings write failed: ' + field, error)
-        })
+        return Promise.resolve(scope.set(field, value)).then(
+          (ok) => ok !== false,
+          (error) => {
+            console.warn('[dsh-better-workspace] host settings write failed: ' + field, error)
+            return false
+          },
+        )
       } catch (error) {
         console.warn('[dsh-better-workspace] host settings write threw: ' + field, error)
+        return Promise.resolve(false)
       }
     }
     const HAS_USE_SYNC_EXTERNAL_STORE = typeof React.useSyncExternalStore === 'function'
+
+    /* ============== workspace default-preset overrides ============== */
+
+    // Explicit overrides are runtime state, not configuration: the host owns
+    // one JSON document under $DSH_HOME/storages/better-workspace/ and exposes
+    // it through two POST routes. This cache is only the live browser copy.
+    const PRESET_API = '/api/better-workspace/presets'
+    const EMPTY_WORKSPACE_PRESETS = Object.freeze({})
+    let workspacePresetOverrides = EMPTY_WORKSPACE_PRESETS
+    let workspacePresetLoad = null
+    const workspacePresetListeners = new Set()
+    const notifyWorkspacePresetOverrides = () => {
+      for (const listener of Array.from(workspacePresetListeners)) {
+        try { listener() } catch { /* one stale subscriber must not stop the rest */ }
+      }
+    }
+    const publishWorkspacePresetOverrides = (map) => {
+      workspacePresetOverrides = map && typeof map === 'object' && !Array.isArray(map) ? map : EMPTY_WORKSPACE_PRESETS
+      notifyWorkspacePresetOverrides()
+    }
+    const getWorkspacePresetOverrides = () => workspacePresetOverrides
+    // A worker carrier may expose transport.fetch because it has no same-origin
+    // page to reach the host; the ordinary web/desktop page uses the browser's
+    // own fetch against the same relative URL. __DSH_TRANSPORT__ carries no
+    // ConnectionHandle here — connection.fetch.register is the HOST-side route
+    // registrar, used by registerWorkspacePresetApi on the other half.
+    const presetRequest = async (method, payload) => {
+      const init = {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload || {}),
+      }
+      let response
+      try {
+        const transport = globalThis.__DSH_TRANSPORT__
+        response = transport && typeof transport.fetch === 'function'
+          ? await transport.fetch(`${PRESET_API}/${method}`, init)
+          : await fetch(`${PRESET_API}/${method}`, init)
+      } catch (error) {
+        throw new Error('preset store unreachable: ' + (error instanceof Error ? error.message : String(error)))
+      }
+      let body = null
+      try { body = await response.json() } catch { body = null }
+      if (body === null || body.ok !== true) {
+        throw new Error(body && body.error && body.error.message ? body.error.message : `HTTP ${response.status}`)
+      }
+      return body.value || {}
+    }
+    const loadWorkspacePresetOverrides = () => {
+      if (workspacePresetLoad !== null) return workspacePresetLoad
+      workspacePresetLoad = presetRequest('list', {}).then((value) => {
+        publishWorkspacePresetOverrides(value.overrides)
+        return workspacePresetOverrides
+      }, (error) => {
+        console.warn('[dsh-better-workspace] workspace preset store read failed', error)
+        workspacePresetLoad = null
+        return workspacePresetOverrides
+      })
+      return workspacePresetLoad
+    }
+    const subscribeWorkspacePresetOverrides = (listener) => {
+      workspacePresetListeners.add(listener)
+      void loadWorkspacePresetOverrides()
+      return () => { workspacePresetListeners.delete(listener) }
+    }
+    const useWorkspacePresetOverrides = () => {
+      React.useEffect(() => { void loadWorkspacePresetOverrides() }, [])
+      if (!HAS_USE_SYNC_EXTERNAL_STORE) return workspacePresetOverrides
+      return React.useSyncExternalStore(subscribeWorkspacePresetOverrides, getWorkspacePresetOverrides)
+    }
+    const persistWorkspacePresetOverride = (workspaceId, presetId) => presetRequest('set', {
+      workspaceId,
+      presetId: typeof presetId === 'string' && presetId !== '' ? presetId : null,
+    }).then((value) => {
+      publishWorkspacePresetOverrides(value.overrides)
+      return true
+    }, (error) => {
+      console.warn('[dsh-better-workspace] workspace preset store write failed', error)
+      return false
+    })
     // rc.1: the shared context menu owns the popup, so its captured target
     // (not our local ctx) decides which row keeps the open state. Capability
     // probing stays inside the callbacks — if the optional service is absent,
@@ -1898,9 +2178,24 @@ window.__ModuleLoader__.load({
       if (row && row.name === undefined && BUILT_IN_PRESET_LABEL_KEYS[row.id] !== undefined) return t(BUILT_IN_PRESET_LABEL_KEYS[row.id])
       return (row && row.name) || (row && row.id) || ''
     }
+    /**
+     * The host refuses to recompose a standing blank whose scope key was
+     * already bound and then disposed ("dsh-scope: scope key is already bound
+     * to a parent"). The workspace override is still saved and applies to the
+     * next New Session; only this immediate blank switch is impossible, so the
+     * dialog reports a non-blocking notice instead of a failed edit.
+     */
+    const presetBlankSwitchStale = (result) => {
+      const refusal = result && typeof result.refusal === 'string' ? result.refusal : ''
+      return refusal.indexOf('scope key is already bound to a parent') !== -1
+    }
 
-    function WorkspacePresetDialog({ applyPreset, hasBlank, loadRoster, current, onApplied, onClose, t }) {
-      const editable = typeof applyPreset === 'function' && hasBlank !== false
+    const WS_PRESET_INHERIT = '__inherit__'
+    function WorkspacePresetDialog({
+      applyPreset, saveOverride, hasBlank, loadRoster,
+      ownOverride, inheritedPreset, inheritedFromName,
+      onApplied, onClose, t,
+    }) {
       const menuReady = typeof ui.Menu === 'function'
       const [status, setStatus] = React.useState('loading') // loading | ready | error
       const [rows, setRows] = React.useState([])
@@ -1921,10 +2216,11 @@ window.__ModuleLoader__.load({
           const list = (Array.isArray(roster.presets) ? roster.presets : [])
             .filter((row) => row && row.id && row.broken !== true)
           setRows(list)
-          // Pre-pick the workspace's CURRENT preset, like the official chip
-          // shows the live selection; unknown (projection not loaded yet)
-          // leaves confirm disabled until the user picks one.
-          if (current && list.some((row) => row.id === current)) setPicked(current)
+          // The default selection is the workspace's OWN override when it has
+          // one, otherwise the inherit row. That row is never empty: an empty
+          // selector (the pre-inheritance dialog with no standing draft) is
+          // exactly what this version removes.
+          setPicked(ownOverride || WS_PRESET_INHERIT)
           setStatus('ready')
         }, (reason) => {
           if (!alive) return
@@ -1937,18 +2233,81 @@ window.__ModuleLoader__.load({
         for (const row of rows) { if (row.id === id) return presetDisplayLabel(row, t) }
         return id
       }
-      const options = rows.map((row) => ({
+      const globalDefaultId = (() => {
+        for (const row of rows) { if (row.isDefault === true) return row.id }
+        return undefined
+      })()
+      // A stale ancestor override (its preset was deleted) falls back to the
+      // global default, matching the host's resolution fallback.
+      const knownInherited = inheritedPreset && rows.some((row) => row.id === inheritedPreset)
+      const effectiveInherited = knownInherited ? inheritedPreset : globalDefaultId
+      const inheritLabel = inheritedFromName
+        ? t('wsPreset.inheritFrom', { name: inheritedFromName })
+        : t('wsPreset.inheritGlobal')
+      const inheritOption = {
+        value: WS_PRESET_INHERIT,
+        label: inheritLabel + (effectiveInherited ? ' (' + nameOf(effectiveInherited) + ')' : ''),
+      }
+      // A stale override (its preset was deleted) still has to be visible so
+      // the selector never falls back to an empty value; choosing the inherit
+      // row is the way out.
+      const staleOwn = ownOverride && !rows.some((row) => row.id === ownOverride)
+        ? [{ value: ownOverride, label: nameOf(ownOverride) }]
+        : []
+      const options = [inheritOption].concat(staleOwn, rows.map((row) => ({
         value: row.id,
         label: presetDisplayLabel(row, t) + (row.isDefault ? ' (' + t('wsPreset.globalDefault') + ')' : ''),
-      }))
+      })))
+      const currentLine = ownOverride
+        ? t('wsPreset.current') + ': ' + nameOf(ownOverride) + ' · ' + t('wsPreset.ownOverride')
+        : effectiveInherited
+          ? (inheritedFromName
+            ? t('wsPreset.inheritedFrom', { name: inheritedFromName })
+            : t('wsPreset.globalDefault')) + ': ' + nameOf(effectiveInherited)
+          : t('wsPreset.currentUnknown')
+      const unchanged = picked === (ownOverride || WS_PRESET_INHERIT)
       const commit = () => {
-        if (busy || !picked) { onClose(); return }
-        // Picking the CURRENT preset is a no-op: no host round-trip, just close.
-        if (picked === current) { onClose(); return }
+        if (busy || !picked || unchanged) { onClose(); return }
         setBusy(true)
         setErrorText('')
-        Promise.resolve().then(() => applyPreset(picked)).then((result) => {
-          if (result && result.ok) { onApplied(); onClose(); return }
+        const run = async () => {
+          if (picked === WS_PRESET_INHERIT) {
+            const saved = await saveOverride(null)
+            if (saved && saved.ok === false) return { ok: false, refusal: saved.error }
+            // Reset also switches a standing blank to the inherited value so
+            // the current draft already matches what the next New Session
+            // would use. No blank → nothing to prepare; clearing the override
+            // is the whole reset.
+            if (hasBlank !== false && typeof applyPreset === 'function' && effectiveInherited) {
+              const result = await applyPreset(effectiveInherited)
+              if (!result || result.ok !== true) {
+                if (presetBlankSwitchStale(result)) {
+                  console.warn('[dsh-better-workspace] reset saved, but the standing draft kept its preset:', result.refusal)
+                  return { ok: true, cleared: true, blankStale: true }
+                }
+                return { ok: false, refusal: result && result.refusal }
+              }
+            }
+            return { ok: true, cleared: true }
+          }
+          const saved = await saveOverride(picked)
+          if (saved && saved.ok === false) return { ok: false, refusal: saved.error }
+          const result = await applyPreset(picked)
+          if (!result || result.ok !== true) {
+            if (presetBlankSwitchStale(result)) {
+              console.warn('[dsh-better-workspace] override saved, but the standing draft kept its preset:', result.refusal)
+              return { ok: true, preset: picked, blankStale: true }
+            }
+            return { ok: false, refusal: result && result.refusal }
+          }
+          return { ok: true, preset: picked }
+        }
+        Promise.resolve().then(run).then((result) => {
+          if (result && result.ok) {
+            onApplied(result.cleared === true, result.blankStale === true)
+            onClose()
+            return
+          }
           setBusy(false)
           setErrorText(result && result.refusal ? String(result.refusal) : t('wsPreset.loadFailed'))
         }, (reason) => {
@@ -1956,11 +2315,6 @@ window.__ModuleLoader__.load({
           setErrorText(reason instanceof Error ? reason.message : String(reason || t('wsPreset.loadFailed')))
         })
       }
-      // No standing draft → the confirm PREPARES one with the picked preset
-      // (see the ws-preset menu branch); the hint line spells that out.
-      const currentLine = !editable ? t('wsPreset.createHint')
-        : current ? t('wsPreset.current') + ': ' + nameOf(current)
-          : t('wsPreset.currentUnknown')
       return E(ui.Modal, {
         open: true,
         onClose,
@@ -1968,7 +2322,7 @@ window.__ModuleLoader__.load({
         title: t('wsPreset.title'),
         footer: E('div', { className: 'bw-modal-actions' },
           E(BTN, { variant: 'outline', onClick: onClose, disabled: busy }, t('cancel')),
-          E(BTN, { variant: 'primary', onClick: commit, disabled: busy || !picked || picked === current }, t('confirm')),
+          E(BTN, { variant: 'primary', onClick: commit, disabled: busy || !picked || unchanged }, t('confirm')),
         ),
       },
         E('div', { className: 'bw-modal-body' },
@@ -1983,13 +2337,11 @@ window.__ModuleLoader__.load({
                     className: 'bw-input',
                     value: picked,
                     onChange: (e) => setPicked(e.target.value),
-                  }, rows.map((row) => {
-                    const option = options.find((item) => item.value === row.id)
-                    return E('option', { key: row.id, value: row.id }, option ? option.label : row.id)
-                  })),
+                  }, options.map((option) => E('option', { key: option.value, value: option.value }, option.label))),
               )
           ) : null,
           E('div', { className: 'bw-hint' }, currentLine),
+          hasBlank === false ? E('div', { className: 'bw-hint' }, t('wsPreset.createHint')) : null,
           status === 'ready' && errorText !== ''
             ? E('div', { className: 'bw-error-text', role: 'alert' }, errorText)
             : null,
@@ -2035,6 +2387,8 @@ window.__ModuleLoader__.load({
       if (!mode || mode === 'none') return null
       if (mode === 'solid') return icon(expanded ? 'IconFolderOpen16' : 'IconFolderClose16')
       if (mode === 'outline') return icon('IconFolderOpenOutline16')
+      const emoji = emojiIconValue(mode)
+      if (emoji !== '') return E('span', { className: 'bw-icon-emoji', 'aria-hidden': 'true' }, emoji)
       return icon(resolveIconName(mode))
     }
 
@@ -2439,7 +2793,7 @@ window.__ModuleLoader__.load({
       return { titleRef, onPointerEnter, onPointerLeave }
     }
 
-    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, scheduleSeat, dataRowKey, t }) {
+    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t }) {
       const state = sessionStateOf(node)
       const status = state === null ? null : {
         state,
@@ -2449,20 +2803,25 @@ window.__ModuleLoader__.load({
             ? (node.running ? t('status.running') : t('status.subagents', { n: node.subagents }))
             : t('status.completed'),
       }
-      // Ambient Schedule mark: the shipped row's leading seat
-      // (`sidebar.session.row.leading`), declared by an entry this seat
-      // shadows, so its occupant is rendered here (see scheduleSeatOf). The
-      // shipped rule holds: the cell belongs to the mark only while the row's
-      // own primary state is idle — a status dot and a seat occupant never
-      // share it — and an archived or blank row keeps the cell empty. No seat
-      // (the Schedule overlay is off) means no mark, the shipped default.
-      const markNode = scheduleSeat && !status && !node.archived && !node.blank
-        ? E(QuietBoundary, { key: 'schedule-seat' }, E(ShippedSeatOccupant, {
-          seat: scheduleSeat,
-          ownerProps: { sessionId: node.id },
-          standardProps: sessionActions ? sessionActions.standardProps : null,
-          t: scheduleSeat.t,
-        }))
+      // The shipped row's leading seat LIST (`sidebar.session.row.leading`, a
+      // kind:'list' slot declared by the entry this row shadows — issue #30).
+      // The official renderer draws EVERY occupant of that list: the Schedule
+      // mark (ui-schedule, order 10) plus third-party decorators such as
+      // mark-unread and dsh-session-menu, whose entries may carry no `inject`
+      // face at all. Reading only the first occupant silently dropped everyone
+      // behind it. The shipped rule still holds: the cell belongs to the list
+      // only while the row's own primary state is idle — a status dot and the
+      // decorations never share it — and an archived or blank row keeps the
+      // cell empty.
+      const leading = Array.isArray(leadingSeats) ? leadingSeats : EMPTY_LIST
+      const markNode = !status && !node.archived && !node.blank && leading.length > 0
+        ? leading.map((seat, index) => E(QuietBoundary, { key: 'leading-seat-' + index },
+          E(ShippedSeatOccupant, {
+            seat,
+            ownerProps: { sessionId: node.id },
+            standardProps: sessionActions ? sessionActions.standardProps : null,
+            t: seat.t,
+          })))
         : null
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, immediately after the title, including while hover actions show.
@@ -2539,12 +2898,18 @@ window.__ModuleLoader__.load({
       // copy/copyLabels; a blank row copies nothing (official rule).
       const hoverCard = typeof ui.HoverCard === 'function' && sessionActions && typeof sessionActions.hoverBody === 'function'
       let row = E('div', {
-        className: cls('bw-row', 'bw-session-row', current && 'bw-row-current',
+        className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
           node.archived && 'bw-row-archived',
+          selecting && 'bw-selecting', selected && 'bw-row-selected',
           dropHalf === 'before' && 'bw-drop-before', dropHalf === 'after' && 'bw-drop-after'),
         'data-row-key': dataRowKey,
         style: { '--bw-indent': (depth * 12) + 'px', ...(custStyle || {}) },
+        // While a selection is open the row's whole body toggles membership
+        // instead of opening the session: picking rows must never navigate
+        // away from the tree the user is assembling (v0.44.0, issue #29).
+        'aria-selected': selected ? true : undefined,
         onClick: () => {
+          if (selecting && typeof onSelectToggle === 'function') { onSelectToggle(node.id); return }
           if (node.archived) {
             // Official semantics (guardedOpen): an archived row is not
             // openable — the click explains instead of navigating.
@@ -2567,6 +2932,19 @@ window.__ModuleLoader__.load({
         ...(dragEvents || {}),
         ...menuTriggerProps(onContextMenu),
       },
+        // Selection slot (v0.44.0, issue #29): a checkmark cell that appears
+        // in the leading gap only while a selection is open, so the normal
+        // row keeps its official metrics untouched.
+        selecting
+          ? E('span', {
+            className: cls('bw-select-box', selected && 'bw-select-box-on'),
+            role: 'checkbox',
+            'aria-checked': selected ? true : false,
+            'aria-label': t(selected ? 'batch.deselect' : 'batch.select'),
+            title: t(selected ? 'batch.deselect' : 'batch.select'),
+            onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
+          }, selected ? icon('IconCheckOutlineRegular', 12) : null)
+          : null,
         E('span', { className: 'bw-row-icon', title: status ? status.title : undefined },
           status && typeof ui.StateDot === 'function'
             ? (state === 'ongoing' && breathing
@@ -2578,7 +2956,7 @@ window.__ModuleLoader__.load({
               : E(ui.StateDot, { state: status.state }))
             : (markNode || E('span', { className: 'bw-dot' })),
         ),
-        E('span', { className: 'bw-row-label', ref: marquee.titleRef }, title),
+        E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
         // Indicators belong beside the title and remain when hover actions replace time.
         trailingNode,
         // Official blank rows carry no time, no pin, no actions (a standing
@@ -2609,9 +2987,14 @@ window.__ModuleLoader__.load({
      * titles). Deliberately NOT styled like a workspace folder — no folder
      * icon, tertiary color — so a session level never reads as a workspace.
      */
-    function SessionGroupRow({ name, depth, expanded, count, onToggle, onContextMenu, dropInto, dragEvents, custStyle, pulse, dataRowKey, t }) {
+    // dropSlot (v0.44.0, issue #29) is the session-side twin of the group
+    // rows' edge band: the outer thirds of the row split open as an insertion
+    // slot for SIBLING ordering, the middle third stays "drop into".
+    function SessionGroupRow({ name, depth, expanded, count, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, pulse, dataRowKey, t }) {
       return E('div', {
-        className: cls('bw-row', 'bw-sgroup-row', dropInto && 'bw-drop-into', dropInto && 'bw-drop-into-strong'),
+        className: cls('bw-row', 'bw-sgroup-row',
+          dropSlot === 'before' && 'bw-slot-above', dropSlot === 'after' && 'bw-slot-below',
+          dropInto && 'bw-drop-into', dropInto && 'bw-drop-into-strong'),
         'data-row-key': dataRowKey,
         style: { '--bw-indent': (depth * 12) + 'px', ...(custStyle || {}) },
         onClick: onToggle,
@@ -2799,6 +3182,20 @@ window.__ModuleLoader__.load({
       })
     })()
 
+    /**
+     * Emoji tab (issue #24): a short common set plus free input, deliberately
+     * independent of ICON_CHOICES — these are text glyphs, not primitives
+     * exports, so the host filter above must never see them.
+     */
+    const EMOJI_CHOICES = [
+      '🚀', '✨', '🔥', '⭐', '🌟', '💡', '📦', '📁', '📂', '🗂️', '🧩', '🛠️',
+      '⚙️', '🔧', '🔨', '🧪', '🧬', '🔬', '📊', '📈', '📉', '🗺️', '🌐', '🧭',
+      '🏠', '🏢', '🏗️', '🧱', '🌱', '🌳', '🍀', '🌸', '🌈', '☀️', '🌙', '⚡',
+      '❄️', '💧', '🌊', '🎯', '🎨', '🎵', '🎮', '🏆', '🥇', '💎', '🔑', '🔒',
+      '🔓', '📌', '📎', '🔖', '🧠', '🤖', '👾', '🐙', '🐳', '🦊', '🐼', '🦄',
+      '🍎', '🍋', '🍇', '🍩', '☕', '🧊',
+    ].map((emoji) => ICON_EMOJI_PREFIX + emoji)
+
     /* ========= theme-aware auto appearance for NEW items (v0.25.0) ========= */
 
     /**
@@ -2947,7 +3344,23 @@ window.__ModuleLoader__.load({
       // The glyph this choice actually resolves to on THIS host: a value saved
       // before the host renamed its icon set still highlights a real cell.
       const activeGlyph = resolveIconName(iconMode)
+      // Issue #24: the picker grew an Emoji tab; keep its tab and free-input
+      // draft in sync with the committed value without resetting the draft on
+      // an invalid mid-IME composition.
+      const [iconTab, setIconTab] = React.useState(isEmojiIcon(iconMode) ? 'emoji' : 'icons')
+      const [emojiDraft, setEmojiDraft] = React.useState(emojiIconValue(iconMode))
+      React.useEffect(() => {
+        const next = emojiIconValue(iconMode)
+        setEmojiDraft(next)
+        if (next !== '') setIconTab('emoji')
+      }, [iconMode])
       const patch = (next) => { if (typeof onChange === 'function') onChange(next) }
+      const chooseEmoji = (raw) => {
+        const parsed = parseEmojiIcon(raw)
+        if (parsed === '') return
+        setEmojiDraft(parsed)
+        patch({ icon: ICON_EMOJI_PREFIX + parsed })
+      }
       const channels = colorToRgb(color)
       const setChannel = (index, raw) => {
         const n = Math.max(0, Math.min(255, parseInt(raw, 10) || 0))
@@ -3094,19 +3507,62 @@ window.__ModuleLoader__.load({
         ),
         allowIcon ? E('div', { className: 'bw-field' },
           t('custom.icon'),
-          E('div', { className: 'bw-icon-grid' },
-            ICON_PICKER_CHOICES.map((mode) => E('button', {
-              key: mode,
+          E('div', { className: 'bw-icon-tabs', role: 'tablist', 'aria-label': t('custom.icon') },
+            E('button', {
               type: 'button',
-              // A value saved before an alias flip still highlights the cell it
-              // now resolves to, instead of leaving the grid with no selection.
-              className: cls('bw-icon-cell',
-                (iconMode === mode || (activeGlyph !== '' && resolveIconName(mode) === activeGlyph)) && 'bw-icon-cell-active'),
-              title: mode === 'solid' ? t('custom.icon.solid') : (mode === 'outline' ? t('custom.icon.outline') : mode),
-              'aria-label': mode === 'solid' ? t('custom.icon.solid') : (mode === 'outline' ? t('custom.icon.outline') : mode),
-              onClick: () => patch({ icon: mode }),
-            }, mode === 'none' ? E('span', { className: 'bw-icon-none' }) : iconOf(mode, false))),
+              role: 'tab',
+              'aria-selected': iconTab === 'icons',
+              className: cls('bw-icon-tab', iconTab === 'icons' && 'bw-icon-tab-active'),
+              onClick: () => setIconTab('icons'),
+            }, t('custom.icon.defaults')),
+            E('button', {
+              type: 'button',
+              role: 'tab',
+              'aria-selected': iconTab === 'emoji',
+              className: cls('bw-icon-tab', iconTab === 'emoji' && 'bw-icon-tab-active'),
+              onClick: () => setIconTab('emoji'),
+            }, t('custom.icon.emoji')),
           ),
+          iconTab === 'emoji'
+            ? E('div', { className: 'bw-emoji-panel' },
+              E('div', { className: 'bw-icon-grid bw-emoji-grid' },
+                EMOJI_CHOICES.map((mode) => E('button', {
+                  key: mode,
+                  type: 'button',
+                  className: cls('bw-icon-cell', 'bw-emoji-cell', iconMode === mode && 'bw-icon-cell-active'),
+                  title: mode.slice(ICON_EMOJI_PREFIX.length),
+                  'aria-label': mode.slice(ICON_EMOJI_PREFIX.length),
+                  onClick: () => chooseEmoji(mode.slice(ICON_EMOJI_PREFIX.length)),
+                }, E('span', { className: 'bw-icon-emoji', 'aria-hidden': 'true' }, mode.slice(ICON_EMOJI_PREFIX.length)))),
+              ),
+              E('div', { className: 'bw-emoji-custom' },
+                E('input', {
+                  type: 'text',
+                  className: 'bw-emoji-input',
+                  value: emojiDraft,
+                  maxLength: 24,
+                  placeholder: '😀',
+                  'aria-label': t('custom.icon.emoji'),
+                  spellCheck: false,
+                  autoComplete: 'off',
+                  onChange: (e) => { const raw = e.target.value; setEmojiDraft(raw); chooseEmoji(raw) },
+                }),
+              ),
+              E('div', { className: 'bw-hint' }, t('custom.icon.emojiHint')),
+            )
+            : E('div', { className: 'bw-icon-grid' },
+              ICON_PICKER_CHOICES.map((mode) => E('button', {
+                key: mode,
+                type: 'button',
+                // A value saved before an alias flip still highlights the cell it
+                // now resolves to, instead of leaving the grid with no selection.
+                className: cls('bw-icon-cell',
+                  (iconMode === mode || (activeGlyph !== '' && resolveIconName(mode) === activeGlyph)) && 'bw-icon-cell-active'),
+                title: mode === 'solid' ? t('custom.icon.solid') : (mode === 'outline' ? t('custom.icon.outline') : mode),
+                'aria-label': mode === 'solid' ? t('custom.icon.solid') : (mode === 'outline' ? t('custom.icon.outline') : mode),
+                onClick: () => patch({ icon: mode }),
+              }, mode === 'none' ? E('span', { className: 'bw-icon-none' }) : iconOf(mode, false))),
+            ),
         ) : null,
         E('div', { className: 'bw-field' },
           t('custom.preview'),
@@ -3213,8 +3669,8 @@ window.__ModuleLoader__.load({
       // the switch is opt-in, and an absent key means off.
       const autoStyle = prefs.autoStyle === true
       // Progressive listing quota (v0.21.0, issue #8): 0 = unlimited.
-      const rawLimit = Math.floor(Number(prefs.sessionLimit))
-      const sessionLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0
+      const sessionLimit = normalizeSessionLimit(prefs.sessionLimit)
+      const countActive = prefs.countActiveSessions === true
       // Pure view filter for older Sessions: 0 = off. Snapshots persisted
       // before this key existed read as 0 through the fallback.
       const rawAgeDays = Math.floor(Number(prefs.sessionAgeDays))
@@ -3313,17 +3769,23 @@ window.__ModuleLoader__.load({
         E('div', { className: 'bw-hint' }, t('settings.workspaceGroup.hint')),
         E('div', { className: 'bw-setting-row' },
           E('div', { className: 'bw-setting-label' }, t('settings.sessionLimit')),
-          E('div', { className: 'bw-seg' },
-            [[0, t('settings.sessionLimit.all')], [5, '5'], [10, '10'], [25, '25']].map(([value, label]) =>
-              E('button', {
-                type: 'button',
-                key: String(value),
-                className: cls('bw-seg-btn', sessionLimit === value && 'bw-seg-btn-active'),
-                onClick: () => { setPref('sessionLimit', value) },
-              }, label)),
-          ),
+          E(SessionLimitField, {
+            limit: sessionLimit,
+            save: value => setPref('sessionLimit', value),
+            label: t('settings.sessionLimit'),
+            unlimited: t('settings.sessionLimit.all'),
+          }),
         ),
-        E('div', { className: 'bw-hint' }, t('settings.sessionLimit.hint')),
+        E('div', { className: 'bw-setting-row' },
+          E('div', { className: 'bw-setting-label' }, t('settings.sessionLimit.countActive')),
+          E('button', {
+            type: 'button', role: 'switch', 'aria-checked': countActive,
+            'aria-label': t('settings.sessionLimit.countActive'),
+            className: cls('bw-switch', countActive && 'bw-switch-on'),
+            onClick: () => { setPref('countActiveSessions', !countActive) },
+          }, E('span', { className: 'bw-switch-thumb' })),
+        ),
+        E('div', { className: 'bw-hint' }, t(countActive ? 'settings.sessionLimit.countActiveHint' : 'settings.sessionLimit.hint')),
         E('div', { className: 'bw-setting-row' },
           E('div', { className: 'bw-setting-label' }, t('settings.sessionAge')),
           E('div', { className: 'bw-seg' },
@@ -3705,10 +4167,7 @@ window.__ModuleLoader__.load({
         : null
       const flowEntry = flowAvailable && typeof heroFlowEntry === 'function' ? heroFlowEntry() : null
       const flowComponent = flowEntry && flowEntry.component ? flowEntry.component : null
-      let flowFace = null
-      if (flowEntry && typeof flowEntry.inject === 'function') {
-        try { flowFace = flowEntry.inject() } catch (error) { flowFace = null }
-      }
+      const flowFace = flowFaceOf(flowEntry)
       const openFlow = () => {
         setErrorText(null)
         setFlowOpen(true)
@@ -3807,7 +4266,7 @@ window.__ModuleLoader__.load({
         useDirectoryFlow,
         pickDirectory, listDirectory, createDirectory,
         sidebarFlowEntry,
-        shippedBrowserFace, scheduleSeatReader, seatEntriesReader, trailingSeatSource,
+        shippedBrowserFace, seatEntriesReader, trailingSeatSource,
         officialT,
         presetFaceOf,
         contextMenuFaceOf, setMenuBridge, bindingStore, refreshCatalog, readTitles, workspaceBoardActions, startSessionInGroup,
@@ -3836,6 +4295,11 @@ window.__ModuleLoader__.load({
       // Lazy plugins can register indicators after this browser first mounts.
       // A ledger revision, not unrelated session activity, drives re-reading them.
       useObservableSnapshot(trailingSeatSource)
+      // Explicit per-workspace preset overrides (v0.45.0), read reactively
+      // from the plugin-owned store over authenticated POST routes. The host
+      // applies the same map when it creates a session; the dialog below is
+      // only the editing surface.
+      const workspacePresetOverrides = useWorkspacePresetOverrides()
 
       if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {
         throw new Error('required standard snapshot hooks missing')
@@ -3895,6 +4359,10 @@ window.__ModuleLoader__.load({
       // every snapshot written before it existed — the seed name sort then
       // stands, so old states render unchanged.
       const folderOrderMap = useStore ? (useStore(s => s.folderOrder) || EMPTY_FOLDERS) : EMPTY_FOLDERS
+      // Persisted SESSION-group order (v0.44.0, issue #29): same shape, own
+      // bag — keyed '<workspaceId>|<parent group path>'. Absent on every
+      // snapshot written before it existed, so the name sort stands then.
+      const sessionGroupOrderMap = useStore ? (useStore(s => s.sessionGroupOrder) || EMPTY_FOLDERS) : EMPTY_FOLDERS
       // View options (v0.13). Selector reads take fallbacks: hydration
       // replaces the whole persisted value, so states written by older
       // plugin versions lack these keys (hard store discipline).
@@ -3945,8 +4413,8 @@ window.__ModuleLoader__.load({
       // Collapsible Ungrouped block (v0.21.0, issue #6); default open.
       const ungroupedOpen = useStore ? (useStore(s => s.ungroupedOpen) !== false) : true
       // Progressive listing (v0.21.0, issue #8): 0 means unlimited (default).
-      const rawLimit = Math.floor(Number(prefsMap.sessionLimit))
-      const sessionLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 0
+      const sessionLimit = normalizeSessionLimit(prefsMap.sessionLimit)
+      const countActive = prefsMap.countActiveSessions === true
       // Pure view filter for older Sessions: 0 = off. Snapshots persisted
       // before this key existed read as 0 through the fallback.
       const rawAgeDays = Math.floor(Number(prefsMap.sessionAgeDays))
@@ -4115,17 +4583,18 @@ window.__ModuleLoader__.load({
       const reportDirectoryBusy = shippedFace && typeof shippedFace.setDirectoryBusy === 'function'
         ? shippedFace.setDirectoryBusy
         : null
-      // The shipped schedule mark's seat occupant (see scheduleSeatOf); absent
-      // whenever the Schedule overlay is off, which is the shipped default.
-      const scheduleSeat = typeof scheduleSeatReader === 'function' ? scheduleSeatReader() : null
-      // The shipped session-row seats (official Rows.tsx): row.action
-      // occupants render the official pin/archive quick buttons (our own
-      // fallback buttons step aside), session.row.hover decorates the hover
-      // card. The menu.item seat is deliberately NOT read anymore: its
-      // occupants need slot-level inject hooks (useShortcuts on 0.2.1-rc.2)
-      // and the in-row menu they anchored was retired in issue #12. All read
-      // off the ledger like the schedule mark.
+      // The shipped session-row seats (official Rows.tsx): leading draws the
+      // Schedule mark PLUS every third-party decorator (a kind:'list' slot —
+      // issue #30), row.action renders the official pin/archive quick buttons
+      // (our own fallback buttons step aside), session.row.hover decorates the
+      // hover card, trailing keeps the worktree/PR icon visible. The menu.item
+      // seat is deliberately NOT read anymore: its occupants need slot-level
+      // inject hooks (useShortcuts on 0.2.1-rc.2) and the in-row menu they
+      // anchored was retired in issue #12. Every seat is read off the ledger.
       const seatEntriesOf = typeof seatEntriesReader === 'function' ? seatEntriesReader : null
+      // The Schedule overlay being off just means this list starts with a
+      // third-party entry instead — no mark, no special case.
+      const leadingSeats = seatEntriesOf ? seatEntriesOf('sidebar.session.row.leading') : EMPTY_LIST
       const rowActionSeat = seatEntriesOf ? seatEntriesOf('sidebar.workspaces.session.row.action') : []
       const trailingSeat = seatEntriesOf ? seatEntriesOf('sidebar.session.row.trailing') : []
       const hoverSeat = seatEntriesOf ? seatEntriesOf('sidebar.session.row.hover') : []
@@ -4188,12 +4657,10 @@ window.__ModuleLoader__.load({
       // renames (renameByUser forgets the display) always stand verbatim.
       const rememberedDisplayOf = (id) => (remembered[id] && typeof remembered[id].display === 'string' ? remembered[id].display : undefined)
       const rowTitleOf = (id, summary, graftedOn) => {
-        const source = summary && summary.projectionValues && typeof summary.projectionValues === 'object'
-          ? summary.projectionValues[TITLE_SOURCE_KEY] : undefined
         // Native grouping writes a user title. Never let a previous provider
         // display fallback resurrect the old group after the authoritative
         // root title arrives from the wire.
-        if (source === 'user') return sessionTitleOf(summary, t)
+        if (titleSourceOf(summary) === 'user') return sessionTitleOf(summary, t)
         if (graftedOn) {
           const wire = summary && summary.title
           if (typeof wire === 'string' && wire !== '' && !wire.includes('/')) {
@@ -4297,7 +4764,7 @@ window.__ModuleLoader__.load({
       const [dialog, setDialog] = React.useState(null) // { kind, ... }
       // Issue #8: workspaces whose overflow row was clicked this mount.
       // Component-local on purpose (official sessionLimits precedent): a
-      // lifted fold resets when the sidebar unmounts.
+      // lift is reset by closing its branch or unmounting.
       const [limitLifted, setLimitLifted] = React.useState({})
       const [ctx, setCtx] = React.useState(null) // context menu { kind, payload, x, y }
       const [copyNotice, setCopyNotice] = React.useState(null) // { seq, ok } copy-session-id notice
@@ -4320,6 +4787,36 @@ window.__ModuleLoader__.load({
       const dragDroppedRef = React.useRef(false)
       const dragCancelledRef = React.useRef(false)
       React.useEffect(() => { dragStateRef.current = drag }, [drag])
+      // Batch selection (v0.44.0, issue #29). A set of session ids inside ONE
+      // workspace: the issue asks for "select the loose sessions, then file
+      // them into a group in one go", which only makes sense within a
+      // workspace because a session's group is a prefix of its own title.
+      // Kept in plain component state (not the store): it is a momentary
+      // gesture, not a preference — reloading the sidebar must not resurrect
+      // a half-finished selection.
+      const [selection, setSelection] = React.useState(null) // { workspaceId, ids: [] }
+      const selectionIdsOf = (workspaceId) => (selection && selection.workspaceId === workspaceId ? selection.ids : [])
+      const isSelected = (workspaceId, sessionId) => selectionIdsOf(workspaceId).indexOf(sessionId) !== -1
+      const clearSelection = () => setSelection(null)
+      const toggleSelected = (workspaceId, sessionId) => setSelection((current) => {
+        if (!current || current.workspaceId !== workspaceId) return { workspaceId, ids: [sessionId] }
+        const next = current.ids.indexOf(sessionId) === -1
+          ? current.ids.concat([sessionId])
+          : current.ids.filter((id) => id !== sessionId)
+        return next.length === 0 ? null : { workspaceId, ids: next }
+      })
+      // A selection outlives the rows that carried it only while its sessions
+      // still exist — the snapshot is the authority, so a vanished session
+      // leaves the bag instead of becoming an invisible ghost member. Read
+      // lazily: sessionsOf is declared further down (no TDZ in a component
+      // body, where everything above runs in declaration order).
+      const liveSelectionIdsOf = () => {
+        if (!selection) return []
+        const workspace = (items || []).find((w) => w.workspaceId === selection.workspaceId)
+        if (!workspace) return []
+        const live = sessionsOf(workspace).map((s) => s.id)
+        return selection.ids.filter((id) => live.indexOf(id) !== -1)
+      }
       React.useEffect(() => {
         const onKey = (event) => { if (event.key === 'Escape') dragCancelledRef.current = true }
         window.addEventListener('keydown', onKey, true)
@@ -4343,7 +4840,7 @@ window.__ModuleLoader__.load({
       const renameByUser = (sessionId, title) => {
         // A manual rename is authoritative: forget any grafted display so
         // the fresh wire title stands verbatim (no prefix re-applied).
-        if (titleCacheRef && typeof titleCacheRef.forgetDisplay === 'function') titleCacheRef.forgetDisplay(String(sessionId))
+        if (titleCacheRef && typeof titleCacheRef.forgetDisplay === 'function') titleCacheRef.forgetDisplay(String(sessionId), title)
         return renameSession(sessionId, title)
       }
 
@@ -4665,7 +5162,7 @@ window.__ModuleLoader__.load({
       // tree AND its disk-nested child levels.
       const wsAllPulseOf = (workspace) => {
         if (!statusPulse || searching) return null
-        let best = nodePulseOf(buildSessionTree(sessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId))
+        let best = nodePulseOf(buildSessionTree(sessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap))
         if (workspace.sub) {
           for (const folder of workspace.sub.folders) {
             const s = folderPulseOf(folder)
@@ -5004,7 +5501,7 @@ window.__ModuleLoader__.load({
             out.push({ id: f.scope + '|' + f.path, scope: '', path: '', label: folderLabelOf(f), kind: 'folder', pickable: false, children: sessNodesOf(f) })
           }
           for (const w of node.workspaces || []) {
-            const inner = sessGroupNodesOf(buildSessionTree(sessionsOf(w), sessionSlash, sessFolders, w.workspaceId), w.workspaceId)
+            const inner = sessGroupNodesOf(buildSessionTree(sessionsOf(w), sessionSlash, sessFolders, w.workspaceId, sessionGroupOrderMap), w.workspaceId)
             const subNodes = w.sub ? sessNodesOf(w.sub) : []
             out.push({
               id: w.workspaceId + '|', scope: w.workspaceId, path: '', label: w.leaf || w.title, kind: 'ws',
@@ -5018,7 +5515,7 @@ window.__ModuleLoader__.load({
         // sidebar draws it (raw items — there is no .sub level to nest here).
         const flat = []
         for (const w of items) {
-          const inner = sessGroupNodesOf(buildSessionTree(sessionsOf(w), sessionSlash, sessFolders, w.workspaceId), w.workspaceId)
+          const inner = sessGroupNodesOf(buildSessionTree(sessionsOf(w), sessionSlash, sessFolders, w.workspaceId, sessionGroupOrderMap), w.workspaceId)
           flat.push({ id: w.workspaceId + '|', scope: w.workspaceId, path: '', label: w.leaf || w.title, kind: 'ws', children: inner })
         }
         return { hint: t('group.new.pickWorkspace'), nodes: flat }
@@ -5079,6 +5576,36 @@ window.__ModuleLoader__.load({
           return
         }
         const group = normPath(String(rawGroup || ''))
+        // Batch move (v0.44.0, issue #29): the selection bag names many rows
+        // at once, and every one of them gets the same group prefix. Each id
+        // keeps its own leaf, so a batch never overwrites individual names.
+        // Handled FIRST: a batch has no single target title, so the
+        // single-target "unchanged title" shortcut below must not speak for
+        // it — and an empty group ('') is a real verb here (unstacks the
+        // whole selection to the root level).
+        if (target.kind === 'batch') {
+          const workspace = (items || []).find((w) => w.workspaceId === target.workspaceId)
+          if (!workspace) { setDialog(null); return }
+          const byId = new Map(sessionsOf(workspace).map((s) => [s.id, s]))
+          const moving = (target.ids || []).map((id) => byId.get(id)).filter(Boolean)
+          Promise.resolve()
+            .then(async () => {
+              for (const row of moving) {
+                if (row.blank) continue
+                const label = row.allowGroups === false ? String(row.title || '') : leafOf(row.title)
+                const safeLeaf = leafForGroup(label, row.allowGroups === false)
+                const moved = group ? group + '/' + safeLeaf : safeLeaf
+                if (moved === row.title) continue
+                await renameByUser(row.id, moved)
+              }
+            })
+            .then(() => { setSelection(null); setDialog(null) })
+            .catch(fail)
+          return
+        }
+        // One target from here on, so "its leaf under the picked group" is a
+        // single computable title — and rewriting a title to itself is a no-op
+        // worth short-circuiting (it would only churn the host for nothing).
         const leaf = target.allowGroups === false ? String(target.title || '') : leafOf(target.title)
         const safe = target.kind === 'session' ? leafForGroup(leaf, target.allowGroups === false) : leaf
         const next = group ? group + '/' + safe : safe
@@ -5307,6 +5834,22 @@ window.__ModuleLoader__.load({
               : (current ? { ...current, over: { kind: 'ws-root', target: workspace.workspaceId } } : current))
             return
           }
+          // v0.44.0 (issue #29): the same "put it back on top" answer for a
+          // nested GROUP — the workspace row is the workspace's own top level,
+          // so dropping a group here un-nests it exactly like the root
+          // container does. Only within the group's own workspace, and only
+          // for a group that actually IS nested.
+          if (dragMatches('sgroup')) {
+            if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId) return
+            if (sessionGroupParentPath(drag.source.path) === '') return
+            event.preventDefault()
+            event.stopPropagation()
+            try { event.dataTransfer.dropEffect = 'move' } catch { }
+            setDrag(current => (current && current.over && current.over.kind === 'ws-root' && current.over.target === workspace.workspaceId)
+              ? current
+              : (current ? { ...current, over: { kind: 'ws-root', target: workspace.workspaceId } } : current))
+            return
+          }
           // v0.36.5 MIXED REORDER: a GROUP block can slide beside a bare
           // workspace row of the same level (the mirror gesture of a
           // workspace sliding beside a group row). Siblings only — a group
@@ -5395,6 +5938,19 @@ window.__ModuleLoader__.load({
             event.preventDefault()
             event.stopPropagation()
             commitSessionMoveOut(workspace.workspaceId)
+            return
+          }
+          // v0.44.0 (issue #29): a nested group dropped on its workspace row
+          // returns to that workspace's top level (see onDragOver).
+          if (dragMatches('sgroup')) {
+            if (!sessionSlash || drag.source.workspaceId !== workspace.workspaceId) return
+            if (sessionGroupParentPath(drag.source.path) === '') return
+            event.preventDefault()
+            event.stopPropagation()
+            dragDroppedRef.current = true
+            const source = drag.source
+            setDrag(null)
+            commitSgroupPlace(source, '', null, 'after')
             return
           }
           if (dragMatches('folder')) {
@@ -6029,7 +6585,12 @@ window.__ModuleLoader__.load({
         const over = drag.over
         return over && over.kind === 'session' && over.target === sessionId ? over.half : null
       }
-      const sgroupDropInto = (workspaceId, path) => dragMatches('session') && drag.over && drag.over.kind === 'sgroup' && drag.over.target === path
+      // A session group row is a drop target for BOTH kinds (v0.44.0,
+      // issue #29): a session dropping on the middle band moves in (the old
+      // behaviour), and a GROUP dropping on the middle band nests inside it;
+      // the two outer bands reorder siblings. The highlight is therefore
+      // kind-agnostic — any live drag whose {over} names this row.
+      const sgroupDropInto = (workspaceId, path) => drag !== null && drag.over != null && drag.over.kind === 'sgroup' && drag.over.target === path && (drag.over.zone === 'into' || drag.over.zone == null)
       const sessionDragEvents = (session, workspaceId) => ({
         draggable: !searching,
         onDragStart: (event) => {
@@ -6039,7 +6600,11 @@ window.__ModuleLoader__.load({
             event.dataTransfer.effectAllowed = 'move'
             event.dataTransfer.setData('text/plain', session.id)
           } catch { }
-          setDrag({ kind: 'session', source: { sessionId: session.id, workspaceId, title: session.title, leaf: session.leaf || session.title, allowGroups: session.allowGroups !== false }, over: null })
+          // A row picked up from an open selection carries the WHOLE bag
+          // (v0.44.0, issue #29): dragging one of many selected rows is how a
+          // user files several sessions into a group in a single gesture.
+          const batchIds = isSelected(workspaceId, session.id) ? liveSelectionIdsOf() : []
+          setDrag({ kind: 'session', source: { sessionId: session.id, workspaceId, title: session.title, leaf: session.leaf || session.title, allowGroups: session.allowGroups !== false, batchIds }, over: null })
         },
         onDragEnd: () => setDrag(null),
         onDragOver: (event) => {
@@ -6060,21 +6625,122 @@ window.__ModuleLoader__.load({
           commitSessionDrop(workspaceId, session.id, half)
         },
       })
+      // Where this row's insertion slot is armed (v0.44.0, issue #29): the
+      // outer bands of a group row split it open exactly like a workspace
+      // group row does, so "a row will land here" is visible at a glance.
+      const sgroupSlotOf = (path) => {
+        const over = drag === null ? null : drag.over
+        if (!over || over.kind !== 'sgroup' || over.target !== path) return null
+        return over.zone === 'before' || over.zone === 'after' ? over.zone : null
+      }
+      /**
+       * The whole gesture grammar of a session group row (v0.44.0, issue
+       * #29). It is deliberately the SAME grammar the workspace tree already
+       * speaks (v0.36.x), because a user who learned one half of this sidebar
+       * must not have to learn the other:
+       * - outer 30% bands: this row's slot — SIBLING order when the source
+       *   already lives there, re-parenting AT THIS LEVEL when it does not;
+       * - middle 40% band: the source goes INSIDE this group (nesting);
+       * - a SESSION keeps its old single meaning (middle band = move in, and
+       *   the band split never applies to it: a session has no sibling slot
+       *   among groups).
+       * Self and descendant targets are refused without preventDefault, so
+       * the platform's own "no drop" cursor tells the truth.
+       */
       const sgroupDropEvents = (workspaceId, path) => ({
+        draggable: !searching,
+        onDragStart: (event) => {
+          if (searching) return
+          event.stopPropagation()
+          try {
+            event.dataTransfer.effectAllowed = 'move'
+            event.dataTransfer.setData('text/plain', path)
+          } catch { /* drag payload is best-effort */ }
+          // Same one-frame arm as every other row drag in this file: a source
+          // element that re-renders under the cursor cancels the gesture.
+          if (wsDragArmTimer.current !== null) clearTimeout(wsDragArmTimer.current)
+          wsDragArmTimer.current = setTimeout(() => {
+            wsDragArmTimer.current = null
+            setDrag({ kind: 'sgroup', source: { workspaceId, path, name: sessionGroupLeafName(path) }, over: null })
+          }, 0)
+        },
+        onDragEnd: () => {
+          if (wsDragArmTimer.current !== null) { clearTimeout(wsDragArmTimer.current); wsDragArmTimer.current = null }
+          const committed = dragDroppedRef.current
+          dragDroppedRef.current = false
+          const cancelled = dragCancelledRef.current
+          dragCancelledRef.current = false
+          const live = dragStateRef.current
+          setDrag(null)
+          // Resting-drag fallback, same reason as the workspace rows: a drop
+          // that never fires still had an armed target the user aimed at.
+          if (committed || cancelled || !live || live.kind !== 'sgroup' || !live.over) return
+          const over = live.over
+          // The workspace row is the lift target, exactly as it is for a
+          // session: a group resting on it (no drop event on the platforms
+          // that skip it) still means "back to this workspace's root level".
+          if (over.kind === 'ws-root' && over.target === workspaceId) {
+            commitSgroupPlace(live.source, '', null, 'after')
+            return
+          }
+          if (over.kind !== 'sgroup' || over.workspaceId !== workspaceId) return
+          if (over.zone === 'before' || over.zone === 'after') commitSgroupPlace(live.source, over.parentPath, over.anchorName, over.zone)
+          else commitSgroupPlace(live.source, over.target, null, 'into')
+        },
         onDragOver: (event) => {
-          if (!dragMatches('session') || drag.source.workspaceId !== workspaceId) return
+          const over = drag === null ? null : drag.over
+          // Same content-box re-judge the workspace rows use: while this row
+          // already holds a sibling slot, the padding band keeps the verdict
+          // but the content box re-runs the three bands, so the INTO middle
+          // stays reachable after entering through an edge.
+          const holdingSlot = over !== null && over.kind === 'sgroup' && over.target === path && (over.zone === 'before' || over.zone === 'after')
+          const zone = holdingSlot ? (pointerInRowBox(event) ? rowZone(event) : rowHalf(event)) : rowZone(event)
+          if (dragMatches('session')) {
+            if (!sessionSlash || drag.source.workspaceId !== workspaceId || zone === null) return
+            event.preventDefault()
+            event.stopPropagation()
+            try { event.dataTransfer.dropEffect = 'move' } catch { }
+            setDrag(current => (current && current.over && current.over.kind === 'sgroup' && current.over.target === path && current.over.zone === 'into')
+              ? current
+              : (current ? { ...current, over: { kind: 'sgroup', target: path, zone: 'into' } } : current))
+            return
+          }
+          if (!dragMatches('sgroup') || drag.source.workspaceId !== workspaceId || zone === null) return
+          const from = drag.source.path
+          const parentPath = zone === 'into' ? path : sessionGroupParentPath(path)
+          const anchorName = zone === 'into' ? null : sessionGroupLeafName(path)
+          if (parentPath === from || parentPath.indexOf(from + '/') === 0) {
+            clearOver('sgroup', path)
+            return
+          }
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
-          setDrag(current => (current && current.over && current.over.kind === 'sgroup' && current.over.target === path)
+          setDrag(current => (current && current.over && current.over.kind === 'sgroup' && current.over.target === path && current.over.zone === zone)
             ? current
-            : (current ? { ...current, over: { kind: 'sgroup', target: path } } : current))
+            : (current ? { ...current, over: { kind: 'sgroup', workspaceId, target: path, zone, parentPath, anchorName } } : current))
         },
         onDrop: (event) => {
-          if (!dragMatches('session') || drag.source.workspaceId !== workspaceId) return
+          const over = drag === null ? null : drag.over
+          const armed = over !== null && over.kind === 'sgroup' && over.target === path ? over : null
+          const zone = armed && armed.zone ? armed.zone : rowZone(event)
+          if (dragMatches('session')) {
+            if (!sessionSlash || drag.source.workspaceId !== workspaceId || zone === null) return
+            event.preventDefault()
+            event.stopPropagation()
+            dragDroppedRef.current = true
+            commitSessionMoveInto(workspaceId, path)
+            return
+          }
+          if (!dragMatches('sgroup') || drag.source.workspaceId !== workspaceId || zone === null) return
+          const from = drag.source.path
+          const parentPath = zone === 'into' ? path : sessionGroupParentPath(path)
+          if (parentPath === from || parentPath.indexOf(from + '/') === 0) return
           event.preventDefault()
           event.stopPropagation()
-          commitSessionMoveInto(workspaceId, path)
+          dragDroppedRef.current = true
+          if (zone === 'into') commitSgroupPlace(drag.source, path, null, 'into')
+          else commitSgroupPlace(drag.source, parentPath, sessionGroupLeafName(path), zone)
         },
       })
       const commitSessionDrop = (workspaceId, targetSessionId, half) => {
@@ -6146,7 +6812,91 @@ window.__ModuleLoader__.load({
           })
           .catch(fail)
       }
-      const wsRootDropActive = (workspaceId) => dragMatches('session') && drag.over !== null && drag.over.kind === 'ws-root' && drag.over.target === workspaceId
+      // The workspace-level tree that owns a session group: the ONE place the
+      // group rows, their persisted order and their nesting all come from.
+      const sessionGroupTreeOf = (workspace) => buildSessionTree(sessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap)
+      /**
+       * Current sibling ORDER of one level, as the tree renders it (pure read).
+       * Seeded from the visible order — which is the persisted order where one
+       * exists and the name sort where it does not — so the first drag writes a
+       * list that preserves everything the user already saw.
+       */
+      const sessionGroupNamesAt = (workspace, parentPath) => {
+        const root = sessionGroupTreeOf(workspace)
+        const node = parentPath === '' ? root : findSessionGroup(root, parentPath)
+        return node ? node.groups.map((g) => g.name) : []
+      }
+      const writeSgroupOrder = (workspaceId, parentPath, names) => {
+        if (!actions || typeof actions.setSessionGroupOrder !== 'function') return
+        actions.setSessionGroupOrder(sessionGroupOrderKey(workspaceId, parentPath), names)
+      }
+      /**
+       * The ONE commit behind every session-group drop (v0.44.0, issue #29).
+       * A drop is always "this group now lives at THIS level, at THIS spot":
+       * - `parentPath` is the level it lands in ('' = the workspace root);
+       * - `anchorName` is the sibling it lands beside, or null for "append at
+       *   the end of that level" (an INTO drop);
+       * - `zone` is before/after around that sibling.
+       * Two writes make it true: the members' titles carry the nesting (the
+       * name prefix IS the hierarchy), and the level's name list carries the
+       * order. Same-parent moves skip the rename entirely — a pure reorder
+       * must never touch a title.
+       */
+      const commitSgroupPlace = (source, parentPath, anchorName, zone) => {
+        if (!source) return
+        const workspace = (items || []).find((w) => w.workspaceId === source.workspaceId)
+        if (!workspace) return
+        const workspaceId = workspace.workspaceId
+        const from = String(source.path || '')
+        if (from === '') return
+        const leaf = sessionGroupLeafName(from)
+        const parent = parentPath == null ? '' : String(parentPath)
+        // A group cannot land in itself or anywhere below itself.
+        if (parent === from || parent.indexOf(from + '/') === 0) return
+        const nextPath = parent !== '' ? parent + '/' + leaf : leaf
+        const before = zone !== 'after'
+        if (nextPath === from) {
+          const ordered = orderTokensWith(sessionGroupNamesAt(workspace, parent), leaf, anchorName, zone === 'after' ? 'after' : 'before')
+          writeSgroupOrder(workspaceId, parent, ordered)
+          return
+        }
+        const oldParent = sessionGroupParentPath(from)
+        const declared = sessFolders && Array.isArray(sessFolders[workspaceId]) ? sessFolders[workspaceId] : []
+        const prefix = from + '/'
+        const movingDeclared = declared.filter((p) => p === from || p.indexOf(prefix) === 0)
+        const node = findSessionGroup(sessionGroupTreeOf(workspace), from)
+        const rows = node ? collectSessionRows(node) : []
+        const oldNames = sessionGroupNamesAt(workspace, oldParent)
+        const newNames = parent === oldParent ? oldNames : sessionGroupNamesAt(workspace, parent)
+        Promise.resolve()
+          .then(async () => {
+            for (const row of rows) {
+              if (row.blank) continue
+              const nextTitle = retitleGroupMember(row.title, from, nextPath)
+              if (nextTitle !== row.title) await renameByUser(row.id, nextTitle)
+            }
+          })
+          .then(() => {
+            // A declared-but-empty group has no members to carry its new
+            // nesting, so the declaration itself must move — otherwise the
+            // group the user just dragged would simply disappear.
+            if (typeof actions.removeFolder === 'function' && movingDeclared.length > 0) {
+              actions.removeFolder('session', workspaceId, from)
+            }
+            if (typeof actions.addFolder === 'function') {
+              for (const path of movingDeclared) {
+                actions.addFolder('session', workspaceId, nextPath + path.slice(from.length))
+              }
+            }
+            writeSgroupOrder(workspaceId, oldParent, orderTokensWithout(oldNames, leaf))
+            const seeded = parent === oldParent ? orderTokensWithout(newNames, leaf) : newNames.slice()
+            writeSgroupOrder(workspaceId, parent, anchorName
+              ? orderTokensWith(seeded, leaf, anchorName, before ? 'before' : 'after')
+              : [...seeded, leaf])
+          })
+          .catch(fail)
+      }
+      const wsRootDropActive = (workspaceId) => drag !== null && drag.over !== null && drag.over.kind === 'ws-root' && drag.over.target === workspaceId && (dragMatches('session') || dragMatches('sgroup'))
       // v0.36.7: a group block hovering the disk-level row that OWNS it lights
       // the SAME framed INTO a workspace row gets on a group row — the visual
       // is one language: edge bands reorder, the middle band "puts inside".
@@ -6154,6 +6904,28 @@ window.__ModuleLoader__.load({
       const commitSessionMoveInto = (workspaceId, groupPath) => {
         const source = drag.source
         setDrag(null)
+        // A batch carried by the dragged row moves as one (v0.44.0, issue
+        // #29): every member gets the SAME prefix, each keeping its own leaf.
+        const batchIds = Array.isArray(source.batchIds) && source.batchIds.length > 1 ? source.batchIds : null
+        if (batchIds) {
+          const workspace = (items || []).find((w) => w.workspaceId === workspaceId)
+          if (!workspace) return
+          const byId = new Map(sessionsOf(workspace).map((s) => [s.id, s]))
+          Promise.resolve()
+            .then(async () => {
+              for (const id of batchIds) {
+                const row = byId.get(id)
+                if (!row || row.blank) continue
+                const leaf = leafForGroup(row.leaf || row.title, row.allowGroups === false)
+                const moved = groupPath !== '' ? groupPath + '/' + leaf : leaf
+                if (moved === row.title) continue
+                await renameByUser(id, moved)
+              }
+            })
+            .then(() => setSelection(null))
+            .catch(fail)
+          return
+        }
         const leaf = leafForGroup(source.leaf, source.allowGroups === false)
         const newTitle = groupPath !== '' ? groupPath + '/' + leaf : leaf
         if (newTitle === source.title) return
@@ -6176,6 +6948,10 @@ window.__ModuleLoader__.load({
           // for a row whose name layer is off (see the header render guard).
           if (drag.kind === 'workspace' && !workspaceSlash) return
           if (drag.kind === 'session' && !sessionSlash) return
+          // v0.44.0 (issue #29): a whole group can be dropped here too — the
+          // dialog then re-homes it under a name and its members follow the
+          // prefix (submitGroupMove's sgroup branch).
+          if (drag.kind === 'sgroup' && !sessionSlash) return
           event.preventDefault()
           event.stopPropagation()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
@@ -6185,7 +6961,7 @@ window.__ModuleLoader__.load({
         },
         onDrop: (event) => {
           if (drag === null) return
-          if ((drag.kind === 'workspace' && !workspaceSlash) || (drag.kind === 'session' && !sessionSlash)) {
+          if ((drag.kind === 'workspace' && !workspaceSlash) || ((drag.kind === 'session' || drag.kind === 'sgroup') && !sessionSlash)) {
             setDrag(null)
             return
           }
@@ -6193,9 +6969,17 @@ window.__ModuleLoader__.load({
           event.stopPropagation()
           const source = drag.source
           if (!source) { setDrag(null); return }
-          const target = drag.kind === 'session'
+          // A row dragged out of an open selection files the WHOLE bag, so
+          // the dialog is asked about the batch, not the one row under the
+          // cursor (v0.44.0, issue #29).
+          const batchIds = drag.kind === 'session' && Array.isArray(source.batchIds) && source.batchIds.length > 1 ? source.batchIds : null
+          const target = batchIds
+            ? { kind: 'batch', ids: batchIds, workspaceId: source.workspaceId }
+            : drag.kind === 'session'
             ? { kind: 'session', id: source.sessionId, title: source.title || source.leaf, workspaceId: source.workspaceId }
-            : { kind: 'workspace', id: source.workspaceId, title: source.folderPath ? source.folderPath + '/' + source.leaf : source.leaf }
+            : drag.kind === 'sgroup'
+              ? { kind: 'sgroup', path: source.path, title: source.path, workspaceId: source.workspaceId }
+              : { kind: 'workspace', id: source.workspaceId, title: source.folderPath ? source.folderPath + '/' + source.leaf : source.leaf }
           setDialog({ kind: 'group-move', target, initial: '', groupPaths: collectGroupPaths(target.kind) })
           setDrag(null)
         },
@@ -6290,21 +7074,36 @@ window.__ModuleLoader__.load({
         if (!searching && !sessionsOpenOf(workspace.workspaceId)) return []
         const full = visibleSessionsOf(workspace)
         if (full.length === 0 && !hasDeclared(sessFolders, workspace.workspaceId)) return []
-        // Issue #8 progressive listing: quota the IDLE rows of this folder
-        // (attention rows stay visible — see limitSessionsForRender); one
-        // overflow row hides the rest until clicked. Search always shows
-        // everything, and the current session is passed so it can never be
-        // folded away.
-        const limited = limitSessionsForRender(full, sessionLimit, limitLifted[workspace.workspaceId], currentId)
-        const out = renderSessionNode(buildSessionTree(limited.rows, sessionSlash, sessFolders, workspace.workspaceId), workspace.workspaceId, depth)
-        if (limited.hidden > 0) {
+        // Issue #8 progressive listing, two independent axes on top of the
+        // quota: "extra" is this workspace's progressive reveal (every "Show
+        // more" adds SESSION_PREVIEW_STEP rows; Infinity = everything, the
+        // search path), and countActive swaps the legacy idle-row quota for a
+        // total quota. Search and an exhausted reveal both bypass the quota.
+        const id = workspace.workspaceId
+        const extra = limitLifted[id] ?? 0
+        const limited = limitSessionsForRender(full, sessionLimit, searching || extra === Infinity, currentId, extra, countActive)
+        const showLess = !searching && extra > 0 && limited.hidden === 0
+          && limitSessionsForRender(full, sessionLimit, false, currentId, 0, countActive).hidden > 0
+        const out = renderSessionNode(buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap), id, depth)
+        if (limited.hidden > 0 || showLess) {
           out.push(E('button', {
-            key: 'lim-' + workspace.workspaceId,
+            key: 'lim-' + id,
             type: 'button',
             className: 'bw-row bw-overflow-row',
             style: { paddingLeft: 8 + (depth + 1) * 12 },
-            onClick: () => setLimitLifted((current) => ({ ...current, [workspace.workspaceId]: true })),
-          }, t('sessions.expand', { n: limited.hidden })))
+            'aria-expanded': showLess,
+            onClick: () => setLimitLifted((current) => {
+              if (showLess) {
+                const next = { ...current }
+                delete next[id]
+                return next
+              }
+              return {
+                ...current,
+                [id]: searching || limited.hidden <= SESSION_PREVIEW_STEP ? Infinity : (current[id] ?? 0) + SESSION_PREVIEW_STEP,
+              }
+            }),
+          }, showLess ? t('sessions.collapse') : t('sessions.expand', { n: limited.hidden })))
         }
         return out
       }
@@ -6335,6 +7134,7 @@ window.__ModuleLoader__.load({
             onToggle: () => { if (!searching) actions.setSessionGroupExpanded(key, !open) },
             onContextMenu: (e) => openCtx('sgroup', { workspaceId, path: group.path, name: group.name, sessionIds: collectSessionRows(group).map(row => row.id), empty: countSessionTree(group) === 0 }, e),
             dropInto: sgroupDropInto(workspaceId, group.path),
+            dropSlot: sgroupSlotOf(group.path),
             dragEvents: sgroupDropEvents(workspaceId, group.path),
             custStyle: rowStyleOf('sgroup:' + workspaceId + '|' + group.path),
             t,
@@ -6345,22 +7145,39 @@ window.__ModuleLoader__.load({
         return out
       }
 
-      const renderSessionRow = (session, depth, workspaceId) => E(SessionRow, {
-        key: session.id,
-        node: session,
-        depth,
-        current: currentId === session.id,
-        now,
-        onOpen: (id) => open(id),
-        onContextMenu: (e) => openCtx('session', session, e),
-        dropHalf: workspaceId && !session.archived ? sessDropHalf(session.id) : null,
-        dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
-        custStyle: rowStyleOf('session:' + session.id),
-        sessionActions,
-        scheduleSeat,
-        breathing: statusPulse,
-        t,
-      })
+      /**
+       * `selectScopeId` (v0.44.0, issue #29) is where a batch selection is
+       * allowed to answer, and it is deliberately NOT the same value as
+       * `workspaceId`: the latter is the DRAG scope (the flat view passes
+       * none, so its rows are not reorder sources), while a session picked in
+       * the flat view still needs its checkbox and its hit target — without
+       * this split, picking a row in the flat list would open the batch bar
+       * while the row itself showed no mark.
+       */
+      const renderSessionRow = (session, depth, workspaceId, selectScopeId) => {
+        const scope = selectScopeId === undefined ? workspaceId : selectScopeId
+        return E(SessionRow, {
+          key: 'session:' + session.id,
+          node: session,
+          depth,
+          current: currentId === session.id,
+          now,
+          onOpen: (id) => open(id),
+          onContextMenu: (e) => openCtx('session', session, e),
+          dropHalf: workspaceId && !session.archived ? sessDropHalf(session.id) : null,
+          dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
+          custStyle: rowStyleOf('session:' + session.id),
+          sessionActions,
+          leadingSeats,
+          breathing: statusPulse,
+          // Batch selection wiring (v0.44.0, issue #29): a selection is scoped
+          // to ONE workspace, so only rows of that workspace answer to it.
+          selecting: scope != null && selection !== null && selection.workspaceId === scope,
+          selected: scope != null && isSelected(scope, session.id),
+          onSelectToggle: scope == null ? undefined : (id) => toggleSelected(scope, id),
+          t,
+        })
+      }
 
       /**
        * rc.2 archived-only rule (official tree.ts groupByWorkspace): that view
@@ -6398,10 +7215,35 @@ window.__ModuleLoader__.load({
         return total
       }
 
+      // Match the native workspace tree: closing a branch clears its
+      // temporary quota overrides without closing individual children.
+      const clearBranchSessionLimits = (workspace) => {
+        const ids = new Set()
+        function visitWorkspace(entry) {
+          if (ids.has(entry.workspaceId)) return
+          ids.add(entry.workspaceId)
+          visitLevel(entry.sub)
+        }
+        function visitLevel(level) {
+          for (const item of levelSeqOf(level)) {
+            if (item.kind === 'ws') visitWorkspace(item.entry)
+            else if (item.node.kind === 'ws') visitWorkspace(item.node.workspace)
+            else visitLevel(item.node)
+          }
+        }
+        visitWorkspace(workspace)
+        setLimitLifted((current) => {
+          if (![...ids].some(id => current[id])) return current
+          const next = { ...current }
+          for (const id of ids) delete next[id]
+          return next
+        })
+      }
+
       const renderWorkspaceEntry = (entry, depth, pulse) => {
         const { workspace } = entry
         if (!workspaceVisible(workspace)) return []
-        const count = countSessionTree(buildSessionTree(visibleSessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId))
+        const count = countSessionTree(buildSessionTree(visibleSessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap))
         const rows = [E(WorkspaceRow, {
           key: 'ws-' + workspace.workspaceId,
           workspace,
@@ -6420,7 +7262,12 @@ window.__ModuleLoader__.load({
             } catch { setErrorText(t('service.openError')) }
           },
           onRename: () => setDialog({ kind: 'ws-rename', workspace }),
-          onToggle: () => { if (!searching) actions.setSessionsExpanded(workspace.workspaceId, !sessionsOpenOf(workspace.workspaceId)) },
+          onToggle: () => {
+            if (searching) return
+            const open = sessionsOpenOf(workspace.workspaceId)
+            if (open) clearBranchSessionLimits(workspace)
+            actions.setSessionsExpanded(workspace.workspaceId, !open)
+          },
           // Starting a session force-expands the workspace row: the user must
           // SEE the new session appear, even if the row was collapsed.
           onStart: () => { actions.setSessionsExpanded(workspace.workspaceId, true); startSession(workspace.workspaceId) },
@@ -6548,7 +7395,16 @@ window.__ModuleLoader__.load({
         // recency sort, including the Ungrouped bucket (not per-workspace runs).
         const visible = filterSessionsByAge(rows, sessionAgeDays, currentId, searching)
         const ordered = orderBy === 'updated' ? orderSessionsByRecency(visible, currentId) : visible
-        return ordered.map((s) => renderSessionRow({ ...s, leaf: s.title }, 0, undefined))
+        // A flat row has no reorder scope, but a batch pick still belongs to
+        // the workspace that OWNS the session — the checkbox and the hit target
+        // must not disappear just because the tree is one list (v0.44.0, issue
+        // #29). One pass builds the owner index, so the cost stays linear in
+        // the session count instead of per rendered row.
+        const ownerIndex = new Map()
+        for (const workspace of items || []) {
+          for (const id of workspace.sessionIds || []) if (!ownerIndex.has(id)) ownerIndex.set(id, workspace.workspaceId)
+        }
+        return ordered.map((s) => renderSessionRow({ ...s, leaf: s.title }, 0, undefined, ownerIndex.get(s.id)))
       }
       const renderUngroupedBlock = () => {
         const rows = []
@@ -6569,6 +7425,10 @@ window.__ModuleLoader__.load({
             E('span', { className: 'bw-row-label' }, t('group.ungrouped')),
             E('span', { className: 'bw-row-count' }, String(visible.length)),
           ))
+          // Ungrouped rows have NO workspace at all, and a session group is a
+          // prefix of a title inside a workspace tree — so there is nothing
+          // here to file them into, and they stay out of the batch gesture
+          // (renderSessionRow is called without a selection scope).
           if (open) for (const s of visible) rows.push(renderSessionRow(s, 0))
         }
         return rows
@@ -6655,11 +7515,22 @@ window.__ModuleLoader__.load({
       // the SAME handler, so the two surfaces cannot drift. menuEntries
       // feeds it the ctx payload; sessionActions feeds it the row node.
       const sessionMenuEntriesFor = (payload) => {
+        // Session ids are unique, so membership alone answers "is this row in
+        // the open bag" — no workspace scope needed here.
+        const sessionSelected = !!payload && selection !== null && selection.ids.indexOf(payload.id) !== -1
         const customizeEntry = { id: 'customize', label: t('custom.title'), icon: icon('IconPersonalizationOutline16', 16) }
         const groupItem = { id: 'move-group', label: t('menu.moveToGroup'), icon: icon('IconFolderOpenOutline16', 16) }
         const ungroupItem = { id: 'move-out', label: t('menu.moveOutGroup'), icon: icon('IconRightUpOutline16', 16) }
         const sgroupItems = sessionSlash ? [groupItem] : []
         const sessionUngroupItems = sessionSlash && payload && payload.allowGroups !== false && groupPrefixOf(String(payload.title || '')) !== '' ? [ungroupItem] : []
+        // Batch selection entry (v0.44.0, issue #29): a plain session row can
+        // start a selection; rows already in the bag offer to leave it. It
+        // sits with the other plugin entries, below the official separator.
+        const selectItem = {
+          id: sessionSelected ? 'deselect' : 'select',
+          label: sessionSelected ? t('batch.deselect') : t('batch.select'),
+          icon: icon(sessionSelected ? 'IconCloseOutline16' : 'IconCheckOutlineRegular', 16),
+        }
         const official = (key, fallback) => {
           const value = typeof ot === 'function' ? ot(key) : null
           return typeof value === 'string' && value !== '' && value !== key ? value : fallback
@@ -6695,6 +7566,7 @@ window.__ModuleLoader__.load({
           }] : []),
           { type: 'separator', id: 'bw-sep' },
           { id: 'service-binding', label: t('service.choose') },
+          selectItem,
           ...sessionUngroupItems,
           ...sgroupItems,
           customizeEntry,
@@ -6751,6 +7623,15 @@ window.__ModuleLoader__.load({
         // Plain retitle back to the leaf: the row leaves its group and
         // returns to the top level of its workspace (v0.18.0).
         if (id === 'move-out') { moveSessionOut(payload); return true }
+        // Batch selection verbs (v0.44.0, issue #29). The bag is scoped to the
+        // row's workspace, derived from the snapshot because the menu payload
+        // carries only the session.
+        if (id === 'select' || id === 'deselect') {
+          const workspace = (items || []).find((w) => (w.sessionIds || []).includes(payload.id))
+          if (!workspace) return true
+          toggleSelected(workspace.workspaceId, payload.id)
+          return true
+        }
         return false
       }
       // Shared workspace-preset flow: the local menu and the official
@@ -6779,8 +7660,16 @@ window.__ModuleLoader__.load({
               && blankIds.indexOf(sid) !== -1 && !archivedSet.has(sid)
           })
           : undefined
-        const blankSummary = blankId !== undefined ? list.byId[blankId] : undefined
-        const projection = blankSummary ? blankSummary.projectionValues : undefined
+        // Inheritance is derived from the SAME disk-parent map the tree uses:
+        // the nearest ancestor workspace with an explicit override supplies
+        // the default; the workspace's own entry breaks that link.
+        const inherited = inheritedWorkspacePresetOf(payload.workspaceId, diskParentMap, workspacePresetOverrides)
+        const inheritedSource = inherited
+          ? (storedItems || []).find((item) => item.workspaceId === inherited.workspaceId)
+          : undefined
+        const ownOverride = workspacePresetOverrides && typeof workspacePresetOverrides[payload.workspaceId] === 'string'
+          ? workspacePresetOverrides[payload.workspaceId]
+          : undefined
         setDialog({
           kind: 'ws-preset',
           hasBlank: blankId !== undefined,
@@ -6798,7 +7687,13 @@ window.__ModuleLoader__.load({
               // channel in from apply().
               .then(() => openWorkspace(raw.workspaceId, undefined, { agentPreset: presetId }))
               .then(() => ({ ok: true }), (reason) => ({ ok: false, refusal: reason instanceof Error ? reason.message : String(reason || 'session create failed') })),
-          current: projection && typeof projection.agentPreset === 'string' ? projection.agentPreset : undefined,
+          saveOverride: (presetId) => persistWorkspacePresetOverride(payload.workspaceId, presetId)
+            .then((ok) => (ok ? { ok: true } : { ok: false, error: t('wsPreset.saveFailed') })),
+          ownOverride,
+          inheritedPreset: inherited ? inherited.presetId : undefined,
+          inheritedFromName: inheritedSource
+            ? (inheritedSource.title || inheritedSource.leaf || inheritedSource.path || inheritedSource.workspaceId)
+            : null,
         })
       }
       // Per-workspace archived visibility (v0.40.0). The four entries share
@@ -7054,6 +7949,16 @@ window.__ModuleLoader__.load({
           })
         },
         moveOut: moveSessionOut,
+        // Batch selection through the official shared menu (v0.44.0, issue
+        // #29): the same toggle the local menu drives, resolved to its
+        // workspace from the snapshot.
+        selectedIn: (sessionId) => selection !== null && selection.ids.indexOf(sessionId) !== -1,
+        toggleSelect: (sessionId) => {
+          const workspace = (items || []).find((w) => (w.sessionIds || []).includes(sessionId))
+          if (!workspace) return false
+          toggleSelected(workspace.workspaceId, sessionId)
+          return true
+        },
         workspacePreset: (payload) => openWorkspacePresetDialog(payload),
       }
       React.useEffect(() => {
@@ -7228,10 +8133,7 @@ window.__ModuleLoader__.load({
           const flowEntry = dialog.kind === 'add-flow'
             && typeof sidebarFlowEntry === 'function' ? sidebarFlowEntry() : null
           if (flowEntry && flowEntry.component) {
-            let flowFace = null
-            if (typeof flowEntry.inject === 'function') {
-              try { flowFace = flowEntry.inject() } catch (error) { flowFace = null }
-            }
+            const flowFace = flowFaceOf(flowEntry)
             return E(flowEntry.component, {
               key: 'bw-sidebar-flow',
               open: true,
@@ -7260,12 +8162,25 @@ window.__ModuleLoader__.load({
         if (dialog.kind === 'ws-preset') return E(WorkspacePresetDialog, {
           key: 'ws-preset',
           applyPreset: dialog.applyPreset,
+          saveOverride: dialog.saveOverride,
           hasBlank: dialog.hasBlank,
           loadRoster: presetFace ? presetFace.list : null,
-          current: dialog.current,
+          ownOverride: dialog.ownOverride,
+          inheritedPreset: dialog.inheritedPreset,
+          inheritedFromName: dialog.inheritedFromName,
           // Success closes with the same notice pipeline as copy-session-id
           // (see copyNoticeText); refusal errors stay inline in the dialog.
-          onApplied: () => setCopyNotice((prev) => ({ seq: (prev ? prev.seq : 0) + 1, ok: true, text: t('wsPreset.done') })),
+          onApplied: (cleared, blankStale) => {
+            // The locale chunk can lag the entry on a live plugin reload; a
+            // missing key would otherwise surface as a raw key in the toast.
+            const staleLabel = t('wsPreset.savedBlankStale')
+            const staleText = staleLabel === 'wsPreset.savedBlankStale' ? t('wsPreset.done') : staleLabel
+            setCopyNotice((prev) => ({
+              seq: (prev ? prev.seq : 0) + 1,
+              ok: true,
+              text: blankStale ? staleText : cleared ? t('wsPreset.resetDone') : t('wsPreset.done'),
+            }))
+          },
           onClose: () => setDialog(null),
           t,
         })
@@ -7352,16 +8267,30 @@ window.__ModuleLoader__.load({
       // gap), so a drop outside every group always means the same thing:
       // leave the group. Row handlers stopPropagation, so this only fires
       // where no row claimed the drop.
+      // v0.44.0 (issue #29): the same exit exists for GROUPS. A nested group
+      // dragged anywhere that is not a group row comes back out to the
+      // workspace's top level — the nesting IS a name prefix, so "lift" means
+      // "strip one level of prefix", exactly what a session leaving a group
+      // does. Only NESTED groups arm it: a top-level group gains nothing from
+      // dropping on empty space, so the container must not suggest it does.
       const sessionCouldLeaveGroup = dragMatches('session') && sessionSlash && drag.source && drag.source.allowGroups !== false && leafOf(drag.source.title) !== drag.source.title
+      const sgroupCouldLeaveGroup = dragMatches('sgroup') && sessionSlash && drag.source && sessionGroupParentPath(drag.source.path) !== ''
+      const couldLeaveGroup = sessionCouldLeaveGroup || sgroupCouldLeaveGroup
       const rootDropEvents = {
         onDragOver: (event) => {
-          if (!sessionCouldLeaveGroup) return
+          if (!couldLeaveGroup) return
           event.preventDefault()
           try { event.dataTransfer.dropEffect = 'move' } catch { }
         },
         onDrop: (event) => {
-          if (!sessionCouldLeaveGroup) return
+          if (!couldLeaveGroup) return
           event.preventDefault()
+          if (sgroupCouldLeaveGroup) {
+            const source = drag.source
+            setDrag(null)
+            commitSgroupPlace(source, '', null, 'after')
+            return
+          }
           commitSessionMoveOut(drag.source.workspaceId)
         },
       }
@@ -7376,7 +8305,12 @@ window.__ModuleLoader__.load({
               undefined, t(copyNotice.ok ? 'toast.sessionIdCopied' : 'toast.sessionIdCopyFailed')))
         : ''
 
-      return E('div', { className: cls('bw-root', sessionCouldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents },
+      // Live selection count (v0.44.0, issue #29): the bag can outlive a row
+      // that disappeared from the snapshot, so the bar counts what is really
+      // on screen — a batch of ghosts must never be offered for moving.
+      const batchCount = liveSelectionIdsOf().length
+
+      return E('div', { className: cls('bw-root', couldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents },
         StyleNode(),
         // Copy-session-id notice (the dsh 0.2.1-alpha.5 menu mirror): the
         // official primitives Toast when this host ships it (body portal,
@@ -7456,6 +8390,28 @@ window.__ModuleLoader__.load({
             disabled: flowBusy,
           }, icon('IconProjectAddOutline16')) : null,
         ),
+        // Batch bar (v0.44.0, issue #29): the selection gesture's console. It
+        // only exists while rows are picked up, and it names the count plus
+        // the two verbs that make the gesture worth doing — file them into a
+        // group, or put them back down.
+        batchCount > 0 ? E('div', { className: 'bw-batch-bar', role: 'region', 'aria-label': t('batch.title') },
+          E('span', { className: 'bw-batch-count' }, t('batch.count', { n: batchCount })),
+          E('button', {
+            type: 'button',
+            className: 'bw-batch-action',
+            onClick: () => setDialog({
+              kind: 'group-move',
+              target: { kind: 'batch', ids: liveSelectionIdsOf(), workspaceId: selection.workspaceId },
+              initial: '',
+              groupPaths: collectGroupPaths('session'),
+            }),
+          }, icon('IconFolderOpenOutline16', 14), E('span', null, t('menu.moveToGroup'))),
+          E('button', {
+            type: 'button',
+            className: 'bw-batch-action',
+            onClick: clearSelection,
+          }, icon('IconCloseOutline16', 12), E('span', null, t('batch.clear'))),
+        ) : null,
         E(AnimatedRows, {
           className: 'bw-tree',
           label: t('title'),
@@ -7552,6 +8508,37 @@ window.__ModuleLoader__.load({
         try { return slots.subscribe(hole, listener) } catch { return () => {} }
       },
     })
+
+    /**
+     * Cached inject face of a shipped directory-flow ledger entry.
+     *
+     * We render the shipped occupant COMPONENT directly (the child-hole
+     * declaration stays with the shipped browser entry), so the official
+     * renderer's per-entry inject cache never applies to us. Calling
+     * `entry.inject()` inline on every render hands BrowseDirectoryFlow a NEW
+     * `listDirectory` closure each time; its open effect is keyed on `navigate`
+     * (rebuilt whenever `listDirectory` changes), so every re-render of this
+     * sidebar — a session/status snapshot tick is enough — re-ran that effect,
+     * reset the Miller panes and re-listed the Host home directory. That is the
+     * add-workspace dialog jumping back to `~` while you browse, and a fresh
+     * folder losing its selection right after creation (the reset supersedes
+     * the create flow's own listing).
+     *
+     * Entry objects are stable between slot mutations ("stable reference
+     * between mutations" — SlotRegistry.entries), so a WeakMap on the entry is
+     * exactly the official cache axis: one face per registration, dropped with
+     * it. A face that fails to build is not cached, so a later render retries.
+     */
+    const flowFaceCache = new WeakMap()
+    const flowFaceOf = (entry) => {
+      if (!entry || typeof entry.inject !== 'function') return null
+      const cached = flowFaceCache.get(entry)
+      if (cached !== undefined) return cached
+      let face = null
+      try { face = entry.inject() } catch (error) { face = null }
+      if (face !== null && typeof face === 'object') flowFaceCache.set(entry, face)
+      return face
+    }
 
     async function apply(ctx) {
       // Both faces ship as official package-local chunks (client.*.js), fetched
@@ -7793,6 +8780,16 @@ window.__ModuleLoader__.load({
                 run: () => bridge.moveOut({ id: target.sessionId, title }),
               })
             }
+            // Selection verb (v0.44.0, issue #29): sessions are the only rows
+            // a batch can carry, so this rides the session contribution.
+            if (bridge.toggleSelect) {
+              const picked = !!(bridge.selectedIn && bridge.selectedIn(target.sessionId))
+              actions.push({
+                id: 'bw-select',
+                label: bridge.label(picked ? 'batch.deselect' : 'batch.select'),
+                run: () => bridge.toggleSelect(target.sessionId),
+              })
+            }
             actions.push({
               id: 'bw-customize',
               label: bridge.label('custom.title'),
@@ -7954,33 +8951,28 @@ window.__ModuleLoader__.load({
         // here (see shippedBrowserFaceOf) — otherwise Cmd/Ctrl+K and Cmd/Ctrl+O
         // would be consumed by the shipped command with no consumer left.
         shippedBrowserFace: () => shippedBrowserFaceOf(slots, BetterBrowser),
-        // The shipped schedule mark's seat occupant (dsh 0.1.7-rc.2), rendered
-        // inside our own row (see scheduleSeatOf); its copy is bound to the
-        // occupant's OWN dictionary namespace, like the slot renderer would.
-        scheduleSeatReader: () => {
-          if (typeof React.useSyncExternalStore !== 'function') return null
-          const seat = scheduleSeatOf(slots)
-          if (!seat) return null
-          let seatT = null
-          if (seat.locale && ctx.locale && typeof ctx.locale.bind === 'function') {
-            try { seatT = ctx.locale.bind(seat.locale) } catch (error) { seatT = null }
-          }
-          return { component: seat.component, face: seat.face, t: seatT }
-        },
-        // The shipped session-row seat occupants, read off the ledger in a
-        // LIST (same shape as scheduleSeatReader): one reader serves every
-        // seat name (menu.item / row.action / session.row.hover).
+        // The shipped session-row seat occupants, read off the ledger as a
+        // LIST: one reader serves every seat name (session.row.leading /
+        // session.row.trailing / row.action / session.row.hover). `inject` is
+        // OPTIONAL in the slot contract (ui-slots: register({ inject? })):
+        // dsh-session-menu registers leading/hover/row.action with no face at
+        // all, and requiring one silently dropped those occupants (issue #30).
+        // An entry without a face simply carries no injected props.
         seatEntriesReader: (name) => {
           try {
             const entries = slots.entries(name)
             if (!Array.isArray(entries)) return []
             return entries.map((entry) => {
-              if (!entry || !entry.component || typeof entry.inject !== 'function') return null
+              if (!entry || !entry.component) return null
+              let face = null
+              if (typeof entry.inject === 'function') {
+                try { face = entry.inject() } catch (error) { face = null }
+              }
               let seatT = null
               if (entry.locale && ctx.locale && typeof ctx.locale.bind === 'function') {
                 try { seatT = ctx.locale.bind(entry.locale) } catch (error) { seatT = null }
               }
-              return { component: entry.component, face: entry.inject(), t: seatT }
+              return { component: entry.component, face, t: seatT }
             }).filter(Boolean)
           } catch (error) {
             return []
@@ -8095,11 +9087,23 @@ window.__ModuleLoader__.load({
       titleCacheRef = {
         getSnapshot: () => titleCache,
         rememberAllTitles,
-        // Manual renames clear a grafted display (see renameByUser).
-        forgetDisplay: (id) => {
+        // Manual renames clear a grafted display AND rewrite the cached baseline
+        // to the typed title, so the next snapshot cannot re-graft the old
+        // prefix (issue #25).
+        forgetDisplay: (id, title) => {
+          const next = typeof title === 'string' ? title : undefined
           const entry = titleCache.byId[id]
-          if (entry && entry.display !== undefined) { delete entry.display; scheduleTitleSave(); return true }
-          return false
+          if (!entry) {
+            if (next === undefined) return false
+            titleCache.byId[id] = { title: next, at: Date.now() }
+            scheduleTitleSave()
+            return true
+          }
+          let changed = false
+          if (entry.display !== undefined) { delete entry.display; changed = true }
+          if (next !== undefined && entry.title !== next) { entry.title = next; entry.at = Date.now(); changed = true }
+          if (changed) scheduleTitleSave()
+          return changed
         },
       }
 

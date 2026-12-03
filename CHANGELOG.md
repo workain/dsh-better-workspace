@@ -109,6 +109,104 @@
 - fix: use public rc.1 session rename lifetime and indexed subagent aggregation; provide recovery to the original stock slot owner.
 - chore: retain upstream MIT attribution, package/storage identity and rc.1-only baseline; add package-local chunks and synthetic behavior/integration fixtures. No upstream release or production installation.
 
+## v0.45.0 — 2026-11-30
+
+**类型**:feat / fix([PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32):工作区默认预设沿磁盘层级继承)
+
+- **默认预设可继承**:工作区默认 agent 预设新增磁盘父级链继承——外层工作区设一次,内层工作区自动跟随;内层可显式覆盖,下拉框选「继承自上层」即清除自己的覆盖。显式覆盖存于插件自有 store($DSH_HOME/storages/better-workspace/presets.json),经认证的 POST 路由 `/api/better-workspace/presets/{list,set}` 读写,不占用宿主 Config;宿主在 `sessionController.create` 注入有效预设,请求显式带了 `agentPreset` 时原样放行。
+- **旧默认不丢(review blocker)**:旧版的「工作区默认预设」只存在于该工作区常驻 blank 会话的 `agentPreset` 里,升级后 store 初始为空会把旧值当成未覆盖。现在首次启动从 `sessionController.list` 的 blank 会话 **`agentPreset` 投影**迁移一次——设置默认预设只追加 `agent-preset/selected` 事件,会话头仍是创建时的预设,因此投影才是存活记录,仅在投影缺失时回退 `sessionPersistence.list` 的会话头;写入 `legacyImportedAt` 标记。已有显式条目绝不覆盖,用户主动清除后不会被迁回;与 `agentPresets.defaultId` 相同的 blank 视为继承、不写条目。工作区注册表为空、服务未就绪或读取失败时只记录日志并**不写 marker**,下次启动重试;首次建会话会等迁移就绪(5s 上限),迁移失败不阻塞建会话。
+- **Windows 路径大小写**:父级链比较对盘符/UNC 路径统一小写后再找最近祖先(host 与 client 同规则),避免 `C:/Repo` 与 `c:/repo/app` 断链;POSIX 路径保持大小写敏感。
+- **客户端**:继承/覆盖 store 通过浏览器同源 `fetch` 读取(worker carrier 有 `transport.fetch` 时优先),不依赖宿主侧 `connection.fetch`;清除覆盖、覆盖失效与回继承都在同一对话框完成。
+- **文档**:README / README_EN 补充继承、store 位置、认证路由与旧默认迁移说明。
+- **真机验证**(dsh 0.2.2-rc.5 隔离 profile):删除 store 后重启,旧「极简」默认自动迁移为显式覆盖,设置对话框显示「极简模式」;在对话框改回「使用全局默认」后重启,store 保持空、`legacyImportedAt` 不变,不迁回;全程 0 pageerror。父/子工作区的继承链由纯函数与集成测试覆盖,未在真机 UI 里再建嵌套工作区。
+- **测试**:`npm test` **126/126**;新增旧默认迁移一次性、候选收集、投影优先于会话头、与全局默认相同视为继承、`whenReady` 建会话门控与 Windows 大小写父链断言。
+
+**链接**:[PR #32](https://github.com/KannaKuron/dsh-better-workspace/pull/32)
+
+## v0.44.2 — 2026-11-28
+
+**类型**:fix([PR #31](https://github.com/KannaKuron/dsh-better-workspace/pull/31):添加工作区面板不再自行跳回 `~`)
+
+- **根因**:添加工作区面板的目录浏览状态以官方 slot 占用者的注入面(face)为依赖;侧栏每次快照 tick 都会重新调用 `entry.inject()`,返回一个新的 face 对象,于是任何无关的侧栏更新都会重跑面板 effect、清空 Miller 分栏并重新列出宿主 home 目录。表现为面板自己跳回 `~`、新建目录立刻丢失选中。
+- **修法**:`src/client.js:8021` 新增 `flowFaceCache = new WeakMap()` 与 `flowFaceOf(entry)`;以官方在两次 mutation 之间保持稳定的 ledger entry 为键缓存注入面,只有成功返回对象时才写入缓存,构建失败不缓存以便下次渲染重试。两处内联 `entry.inject()` 都改走该函数,面板依赖不再随侧栏 tick 变化。
+- **测试**:`npm test` **117/117**。
+
+**链接**:[PR #31](https://github.com/KannaKuron/dsh-better-workspace/pull/31)
+
+## v0.44.1 — 2026-11-21
+
+**类型**:fix([#30](https://github.com/KannaKuron/dsh-better-workspace/issues/30):会话行首的第三方装饰不再被丢弃)
+
+- **列表座位要画全部占用者**:`sidebar.session.row.leading` 在官方是 `kind: 'list'` 座位,官方 `Rows.tsx` 每行渲染 `renderSlot` 返回的**每一个**占用者;本插件旧实现 `scheduleSeatOf` 只取 `slots.entries(...)[0]` —— 而 `@deepseek-ai/dsh-client-ui-schedule` 的日程标记 order 10 常年排在首位,于是 dsh-plugin-mark-unread 的未读点、dsh-session-menu 的未读 / 错误点全部被静默丢弃。现在改读 `seatEntriesReader('sidebar.session.row.leading')` 列表,逐个包进 `QuietBoundary`(某一个抛错只丢自己);行首单元格与官方规则一致,仅在行主状态空闲、非 blank、非归档时绘制。
+- **`inject` 是可选字段**:官方 `ctx.slots.register({ inject? })` 允许没有注入面的占用者;dsh-session-menu 0.1.3 的 leading / hover / row.action 三个座位都不带 `inject`,旧代码 `typeof entry.inject !== 'function'` 把它们整批过滤。现在只要求 `entry.component`:`inject` 在场时照旧绑定 `use<Name>` 选择器钩子,缺席时传 null 面(不注入任何额外 props);`inject()` 抛错也只丢该占用者的注入面,不牵连同座位的其他占用者。
+- **真机验证**(隔离 profile:本插件 tarball + dsh-plugin-mark-unread 0.1.2 + dsh-session-menu 0.1.3 同装):同一会话行标记未读后,行首同时出现 `.dsm-dot[data-session-menu-mark="unread"]` 与 `.dsh-mu-dot[data-dsh-mark-unread="dot"]`;悬停卡出现 `.dsm-hover-lines`(工作目录 + 已标记为未读);两个插件的「标记为未读」右键项都在;全程 0 pageerror。
+- **测试**:`npm test` **117/117**;冒烟断言改为列表渲染(`leadingSeats`)与 inject 可选(不再要求每一项都有 `inject`,`scheduleSeatReader` 已删)。
+- **文档**:AGENTS.md「官方座位占用者的通用读法」改写为「`kind:'list'` 必须渲染全部占用者,single 才取 `[0]`;inject 可选」;README / README_EN 的 rc.1 契约行注明同一事实。
+
+**链接**:[issue #30](https://github.com/KannaKuron/dsh-better-workspace/issues/30)
+
+## v0.44.0 — 2026-11-21
+
+**类型**:feat / fix([#29](https://github.com/KannaKuron/dsh-better-workspace/issues/29):会话分组拖拽排序、拖拽改层级、批量移入分组)
+
+- **会话分组可拖拽**:会话分组行不再是只接会话的投放目标,它自己也能被拖。行分外/中/后三带(与工作区分组行同一套 30%/40%/30% 几何):中带落进该分组(成为它的子分组),外两带落在该分组前后(同级重排)。沿用工作区行的一帧延迟 arm(`wsDragArmTimer`)规避 Chromium 在 dragstart 同帧重渲染取消手势的老问题,并在 `onDragEnd` 保留 resting-drag 兜底提交。拖拽源与目标同父时**只写顺序、绝不改标题**;跨父时先按前缀批量改写成员标题,再迁移 `folders.sess` 里的显式空分组声明,保证空的声明分组拖走后不会凭空消失。
+- **拖出回顶层**:把嵌套分组拖到它所属的工作区行、或树里任何空白处(根容器 `bw-root-drop-out`),即提升回该工作区的根层末尾。自环与后代目标一律拒绝(不 preventDefault,让平台自带「禁止」光标说真话)。
+- **持久化**:视图 store 新增 `sessionGroupOrder`(parentKey → 分组名数组;parentKey = `workspaceId + '|' + 父分组路径`,根层是 `workspaceId + '|' + ''`),新 action `setSessionGroupOrder` 与既有 `setFolderOrder` 同构(空数组即删键);两个箱子**故意分开** —— 工作区层按 idPrefix 建键、会话层按 workspaceId 前缀建键,不可能碰撞。`buildSessionTree` 新增第 5 参读取该顺序,未列出的分组按名字兜底追加。顺序、折叠状态、显式分组声明三者都在既有的 `dsh.betterWorkspace.view.v1` 里,没有新增第三种持久化。
+- **批量移入分组(多选)**:会话行右键新增「选择会话 / 取消选择」,进入选择态后行首出现勾选框、点行体即切换归属(绝不导航),顶部出现批量条(已选 N 个会话 / 移动到分组… / 取消选择);「移动到分组…」复用既有分组对话框,提交走 `submitGroupMove` 的 `batch` 分支逐个改前缀。选择是瞬时手势,**不进 store**(刷新不复活半截选择);快照里已消失的会话会惰性从选择袋里剔除,不留幽灵成员。选中多行时拖拽其中任一行,整批一起落进目标分组。
+- **21 门词典**:新增 `batch.select` / `batch.deselect` / `batch.title` / `batch.count` / `batch.clear`,zh/en 加在 `menu.sessionId` 之后,其余 19 门逐门补齐;zh 与 en 各 178 键,19 门 LOCALES 键集与 zh 完全相等。
+- **测试**:`npm test` **117/117** 全绿(新增 tests/session-groups.mjs 19 项)。测试抓出并修掉三个真实缺陷:① `orderTokensWith` 在 `name === targetName` 时会把行静默挪到末尾(现已短路返回原序);② `submitGroupMove` 的 `batch` 分支原本排在单目标前导之后,批量「移出分组」(空组名)会被「标题未变化」的短路吞掉(现已前置);③ 单列表视图里批量勾选只出了批量条、行上没有勾选框 —— 选择作用域与拖拽作用域本是两回事,现在 `renderSessionRow` 多一个独立的 `selectScopeId` 参数,flat 视图按会话归属的工作区作答。冒烟中若干计数守卫同步更新(renameByUser 11 处、`dragDroppedRef` 9 处、buildSessionTree 调用点 5 处)。
+- **兼容**:会话行的三个 provider 图标 DOM 契约(class token `bw-sessionRow`、标题 `bw-row-label bw-title`、行键 `session:<id>`)**未改动**;折叠、置顶、归档、搜索、限量展开与既有拖拽语义全部保持。
+
+**类型**:fix（对齐原生侧栏的「展开更多」收起行为）
+
+- 手动收起工作区时，清除该工作区及其子工作区的临时「展开更多」状态。重新打开时恢复已设置的会话预览数量；兄弟分支、子工作区开关、搜索和现有必显会话规则不变。
+
+**类型**:fix（会话预览逐批展开）
+
+- 点击「展开更多」每次追加 5 条会话（不足 5 条则展开剩余），全部显示后可「收起」回到当前预览数量。现有数量设置和必显规则不变。
+
+**类型**:feat / fix（[#8](https://github.com/KannaKuron/dsh-better-workspace/issues/8)）
+
+- 保留会话数量预设和默认值，新增自定义数量及默认关闭的「活跃会话计入名额」。
+- 搜索不受浏览时的会话数量限制，折叠在「展开更多」里的会话也能直接搜到。
+
+## v0.43.1 — 2026-11-18
+
+**类型**:fix(issue #25:手动改名后侧栏仍显示旧分组前缀)
+
+- **用户改名是权威来源**:`rememberAllTitles` 读取宿主 `betterWorkspace/titleSource` 投影;来源为 `user` 时不再调用 `graftTitleDisplay`,并丢弃之前自动改名留下的 `display`。已被污染的 `display` 会在下一次快照自愈。
+- **渲染门控**:`rowTitleOf` 的嫁接分支同样要求来源不是 `user`;自动标题(provider/fallback)仍保留“只换叶子、保留分组前缀”的原特性。
+- **缓存基线同步**:`renameByUser` 把用户输入的新标题传给 `forgetDisplay(id, title)`,缓存里的 `title` 直接改成新名字,后续快照不会再把旧前缀拼回来;缺少缓存项时也会建立新基线。
+- **测试**:`npm test` **90/90**;新增用户来源不嫁接、污染 display 自愈、provider 仍嫁接及 `rowTitleOf` 来源门控断言。
+- **链接**:[issue #25](https://github.com/KannaKuron/dsh-better-workspace/issues/25)
+
+## v0.43.0 — 2026-11-12
+
+**类型**:fix(适配 dsh 0.2.2-rc.2 的 Menu 锚点契约)
+
+- **菜单锚点**:官方 `Menu` 在 rc.2 删除了 `getAnchorRect`,改用 `anchorRef`(元素锚点)与 `anchorPoint`(坐标锚点)。对话空态工作区选择器改为把 owner chip 的 ref 传给 `anchorRef`;工作区/会话右键菜单把事件坐标传给 `anchorPoint`。两处都保留旧的 `getAnchorRect`,因此 rc.1 仍按原路径工作。
+- **其余 rc.2 漂移复核**:`ui-workspace` 删除的 `openWorkspaceMenu` / `openSessionMenu` 注入本插件未使用;`contextMenus.open` 新增的可选 `{button}`、`ui-slots` 新增的 `hoc` 座位类型均无影响。
+- **验证**:`node --check src/client.js` 通过;`npm test` **90 项全绿**;新增/更新的冒烟断言锁住两套锚点 prop。
+
+## v0.42.0 — 2026-11-10
+
+**类型**:feat(issue #24:图标选择分 tab + Emoji;issue #23:与 provider 图标插件共存)
+
+### feat(#24)
+- **图标区拆成两个 tab**:外观自定义的图标区新增 `role="tablist"`——「默认图标」保留原有 69 个 dsh primitives 候选网格;「Emoji」提供 66 个常用字形 + 自由输入(上限 24 个 UTF-16 单元,拒绝纯文本与不含 pictographic 码点的串)。选中即在底部实时预览生效。
+- **存值与兼容**:Emoji 存为 `emoji:<字形>` 前缀值,不进入宿主导出过滤,也不影响旧图标名;刷新、切换主题、默认外观继承均照常。图标(含 Emoji)仍只作用于工作区与工作区分组行,会话行没有图标位。
+- **21 门词典**:新增 `custom.icon.defaults` / `custom.icon.emoji` / `custom.icon.emojiHint`,21 份词典键集一致。
+
+### fix(#23)
+- **与会话 provider 图标插件共存**:`dsh-sidebar-session-provider-icon` 不是 slot 插件,而是用 MutationObserver 按官方 DOM 约定注入徽标。本插件补齐它依赖的三个标记:会话行 class token `bw-sessionRow`、标题 class `bw-row-label bw-title`(`bw-title` 最后)、行键 `session:<id>`(经 `data-row-key` 自动透传)。**只改本插件,对方无需修改**,也不引入依赖。
+- **行内布局**:provider 徽标紧贴 leading cell(`.bw-session-row > span[data-dsh-provider-logo]{margin-left:0}`);对方未安装时选择器不命中。
+
+### 验证
+- 冒烟 `npm test`:90 项全绿(0 fail);`node --check` 三个 client 文件通过;新增静态守卫覆盖 Emoji 解析矩阵(ZWJ 家庭、彩虹旗、拒绝纯文本/图标名/空白)、tab 结构、21 门键集与三处 provider DOM 契约。
+- 隔离 rc.1 Web 真机:Emoji tab 选择与自由输入、刷新持久化;安装 `dsh-sidebar-session-provider-icon@0.1.13` 后会话标题前出现 provider 徽标;零 pageerror。
+- 桌面客户端本轮未单独复验;同一 client 渲染面,Web 隔离实例覆盖本次交互。
+- 相关:#24(https://github.com/KannaKuron/dsh-better-workspace/issues/24)、#23(https://github.com/KannaKuron/dsh-better-workspace/issues/23)。
+
 ## v0.41.0 — 2026-11-07
 
 **类型**:feat(新增「隐藏较早会话」纯视图过滤,整理自 PR #21)

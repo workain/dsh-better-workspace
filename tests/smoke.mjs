@@ -2,8 +2,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import {
+  normalizeWorkspacePath, parentWorkspaceIdOf, resolveEffectivePreset, installWorkspacePresetInheritance,
+  collectLegacyPresetCandidates, importLegacyWorkspacePresets,
+} from '../src/workspace-presets.js'
+import { openPresetStore, presetStoreFile, normalizePresetStore } from '../src/preset-store.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (p) => readFileSync(join(root, p), 'utf8')
@@ -152,6 +159,13 @@ test('hero picker: the sidebar tree shadows the shipped flat picker (v0.22.0)', 
   assert.doesNotMatch(text, /'conversation\.hero\.workspace\.directoryFlow':\s*\{/)
   assert.match(text, /slots\.entries\(HERO_FLOW_HOLE\)/)
   assert.match(text, /function HeroWorkspacePicker\(props\)/)
+  const hero = text.slice(text.indexOf('function HeroWorkspacePicker('), text.indexOf('function BetterBrowser('))
+  // rc.2 anchors a portal Menu on the owner's chip element (anchorRef);
+  // older hosts still need the rect predicate. Send both.
+  assert.match(hero, /anchorRef,/)
+  // Workain (GUARD-507): rc.5 anchors on the element only; the rc.1 rect
+  // predicate is deliberately not passed.
+  assert.doesNotMatch(hero, /getAnchorRect/)
   assert.match(text, /function PickerRow\(/)
   // The tree reads the SAME view-store selectors the sidebar reads, so a view
   // option changed on either surface moves both.
@@ -508,8 +522,11 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
   assert.match(text, /title: rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)/)
   assert.match(text, /leaf: rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)/)
   assert.match(text, /rowTitleOf\(dialog\.sessionId, summary, prefsMap\.graftTitlePrefix !== false\)/)
-  // Manual renames forget the grafted display (authoritative rename).
-  assert.match(text, /forgetDisplay\(String\(sessionId\)\)/)
+  // Manual renames forget the grafted display AND update the cached baseline
+  // with the typed title (issue #25).
+  assert.match(text, /forgetDisplay\(String\(sessionId\), title\)/)
+  assert.match(text, /forgetDisplay: \(id, title\) => \{/)
+  assert.match(text, /entry\.title = next/)
   // Drive the real block with a mocked localStorage.
   const start = text.indexOf('const TITLE_CACHE_LIMIT =')
   const end = text.indexOf('/* ================== host settings (per profile)')
@@ -519,10 +536,11 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
     getItem: (k) => (saved.has(k) ? saved.get(k) : null),
     setItem: (k, v) => { saved.set(k, String(v)) },
   }
-  const scope = new Function('localStorage', 'setTimeout', 'clearTimeout',
+  const scope = new Function('localStorage', 'setTimeout', 'clearTimeout', 'titleSourceOf',
     text.slice(start, end)
     + '\nreturn { titleCache, loadTitleCache, rememberAllTitles, graftTitleDisplay, TITLE_CACHE_LIMIT, TITLE_CACHE_KEEP }')
-  const api = scope(fakeLocalStorage, setTimeout, clearTimeout)
+  const api = scope(fakeLocalStorage, setTimeout, clearTimeout,
+    (summary) => summary && summary.projectionValues ? summary.projectionValues['betterWorkspace/titleSource'] : undefined)
   // Hydration: existing persisted state replaces the empty seed.
   saved.set('dsh.betterWorkspace.titles.v1', JSON.stringify({ byId: { old: { title: 'a/b', at: 1 } } }))
   api.loadTitleCache()
@@ -571,6 +589,20 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
   api.titleCache.byId.g1 = { title: 'A/old', display: 'A/old', at: 1 }
   api.rememberAllTitles({ byId: { g1: { title: 'fresh', projectionValues: { 'betterWorkspace/titleSource': 'user' } } } })
   assert.equal(api.titleCache.byId.g1.display, undefined, 'user-authored root title never resurrects the old group display')
+  // issue #25: a user rename is authoritative. It never grafts, and a stale
+  // display left by a previous automatic rename is dropped on the next snapshot.
+  const userSource = { projectionValues: { 'betterWorkspace/titleSource': 'user' } }
+  api.titleCache.byId.g1 = { title: '技术/旧会话', at: 1 }
+  api.rememberAllTitles({ byId: { g1: { ...userSource, title: 'Ghostty 使用' } } })
+  assert.equal(api.titleCache.byId.g1.title, 'Ghostty 使用')
+  assert.equal(api.titleCache.byId.g1.display, undefined, 'a user rename never grafts the old prefix')
+  api.titleCache.byId.g1.display = '技术/Ghostty 使用'
+  api.rememberAllTitles({ byId: { g1: { ...userSource, title: 'Ghostty 使用' } } })
+  assert.equal(api.titleCache.byId.g1.display, undefined, 'a poisoned display self-heals for a user title')
+  // Provider titles keep the automatic graft feature.
+  api.titleCache.byId.g1 = { title: 'A/old', at: 1 }
+  api.rememberAllTitles({ byId: { g1: { title: 'leaf', projectionValues: { 'betterWorkspace/titleSource': 'provider' } } } })
+  assert.equal(api.titleCache.byId.g1.display, 'A/leaf', 'provider auto-renames still keep the group prefix')
 })
 
 /**
@@ -768,6 +800,46 @@ test('icons: the users pair is committed and host-filtered (0.21.1)', () => {
 })
 
 /**
+ * Emoji icons (issue #24): the stored value carries an explicit prefix so a
+ * text glyph can never be mistaken for a primitives name, and the picker grows
+ * a second tab instead of one long wall of cells. The same test pins the three
+ * private DOM contracts dsh-sidebar-session-provider-icon reads — aligning them
+ * is a deliberate unilateral compatibility choice, not a host API.
+ */
+test('icons: emoji tab plus the provider-badge DOM contracts (0.42.0)', () => {
+  const text = clientText()
+  const start = text.indexOf('const ICON_EMOJI_PREFIX')
+  const end = text.indexOf('const FALLBACK_UNITS')
+  assert.ok(start !== -1 && end !== -1 && start < end, 'emoji helpers not found')
+  const helpers = new Function(text.slice(start, end) + '\nreturn { ICON_EMOJI_PREFIX, emojiIconValue, isEmojiIcon, parseEmojiIcon }')()
+  assert.equal(helpers.ICON_EMOJI_PREFIX, 'emoji:')
+  assert.equal(helpers.emojiIconValue('emoji:🚀'), '🚀')
+  assert.equal(helpers.emojiIconValue('🚀'), '', 'a bare glyph is not a stored value')
+  assert.equal(helpers.isEmojiIcon('emoji:🚀'), true)
+  assert.equal(helpers.isEmojiIcon('solid'), false)
+  assert.equal(helpers.parseEmojiIcon('🚀'), '🚀')
+  assert.equal(helpers.parseEmojiIcon(' 👨‍👩‍👧‍👦 '), '👨‍👩‍👧‍👦', 'a ZWJ family sequence is one glyph')
+  assert.equal(helpers.parseEmojiIcon('🏳️‍🌈'), '🏳️‍🌈', 'variation selectors join the run')
+  assert.equal(helpers.parseEmojiIcon('abc'), '', 'plain text is rejected')
+  assert.equal(helpers.parseEmojiIcon('IconFolderClose16'), '', 'a primitives name is never text-rendered')
+  assert.equal(helpers.parseEmojiIcon('🚀 x'), '', 'whitespace cannot smuggle extra text in')
+  assert.equal(helpers.parseEmojiIcon(''), '')
+  assert.match(text, /const EMOJI_CHOICES = \[/, 'the common emoji grid exists')
+  const emojiBlock = text.slice(text.indexOf('const EMOJI_CHOICES = ['), text.indexOf('].map((emoji) => ICON_EMOJI_PREFIX + emoji)'))
+  assert.ok((emojiBlock.match(/[\u{1F000}-\u{1FAFF}]/gu) || []).length >= 50, 'the grid should stay a real choice, not a token few')
+  assert.match(text, /bw-icon-tabs/, 'the picker splits into tabs')
+  assert.match(text, /iconTab === 'emoji'/, 'the emoji tab renders its own panel')
+  assert.match(text, /bw-emoji-input/, 'free emoji input rides the same tab')
+  assert.match(text, /custom\.icon\.defaults/)
+  assert.match(text, /custom\.icon\.emojiHint/)
+  // Provider badge contracts: class token suffix, title class suffix, row key prefix.
+  assert.match(text, /cls\('bw-row', 'bw-session-row', 'bw-sessionRow'/, 'the row must end in a sessionRow class token')
+  assert.match(text, /className: 'bw-row-label bw-title'/, 'the title class must end in title')
+  assert.match(text, /key: 'session:' \+ session\.id/, 'the session React key must carry the session: prefix')
+  assert.match(text, /\[data-dsh-provider-logo\]\{margin-left:0\}/, 'the injected badge sits flush in the leading cell')
+})
+
+/**
  * Session reorder fallback (0.10.2): the injected WorkspaceService may lack
  * insertSessionBefore, which was the only reorder channel — the browser keeps
  * its own flat order so the gesture keeps working.
@@ -848,8 +920,10 @@ test('buildTree: disk nesting + name groups inside each level (0.12.0)', () => {
 
   // Windows paths normalize for comparison without interpreting POSIX
   // backslashes as separators.
-  assert.equal(normDiskPath('C:\\Users\\kanna'), 'C:/Users/kanna')
+  assert.equal(normDiskPath('C:\\Users\\kanna'), 'c:/users/kanna', 'Windows paths case-fold for prefix identity')
+  assert.equal(normDiskPath('c:\\users\\kanna\\'), 'c:/users/kanna')
   assert.equal(normDiskPath('/home/u/'), '/home/u')
+  assert.equal(normDiskPath('/Home/U'), '/Home/U', 'POSIX stays case-sensitive')
 
   const items = [
     { workspaceId: 'a', title: 'web/前端', path: '/home/u/web' },
@@ -1233,7 +1307,7 @@ test('issue round: exports fix, icon pick, ungrouped fold, tri-state, quota (v0.
   assert.match(text, /row\.blank \|\| row\.running \|\| row\.subagents > 0 \|\| row\.pinned/)
   assert.match(text, /const SESSION_ATTENTION_WINDOW = 50/)
   assert.match(text, /row\.pending \|\| row\.completed \|\| row\.id === currentId/)
-  assert.match(text, /limitSessionsForRender\(full, sessionLimit, limitLifted\[workspace\.workspaceId\], currentId\)/)
+  assert.match(text, /limitSessionsForRender\(full, sessionLimit, searching \|\| extra === Infinity, currentId, extra, countActive\)/)
   assert.match(text, /t\('sessions\.expand', \{ n: limited\.hidden \}\)/)
 })
 
@@ -1244,6 +1318,76 @@ test('issue round: exports fix, icon pick, ungrouped fold, tri-state, quota (v0.
  * + drop slot and the menu entry funnel into one dialog, and grouping stays a
  * name projection: no empty group container, no new store key.
  */
+test('workspace overflow progressively shows five rows, then offers one local reset', () => {
+  const source = read('src/client.js')
+  const slice = (start, finish) => {
+    const a = source.indexOf(start)
+    const b = source.indexOf(finish, a)
+    assert.ok(a >= 0 && b > a, start)
+    return source.slice(a, b)
+  }
+  const hasActiveQuota = source.includes('countActive, extra = 0')
+  const render = new Function('state', 'workspace', 'options', `
+    const { countActive, searching, sessionLimit } = options;
+    const currentId = undefined, normalizedQuery = 'history';
+    const limitLifted = state.lifted;
+    const setLimitLifted = apply => { state.lifted = apply(state.lifted) };
+    const sessionsOpenOf = () => true;
+    const visibleSessionsOf = workspace => workspace.rows;
+    const sessionSlash = false, sessFolders = {};
+    const buildSessionTree = sessions => ({ sessions, groups: [] });
+    const sessionGroupOrderMap = {}, sessionGroupOpen = () => true;
+    const renderSessionRow = session => session.title;
+    const hasDeclared = () => false;
+    const E = (tag, props, label) => ({ tag, props, label });
+    const t = (key, args) => [key, args?.n];
+    ${slice('const SESSION_PREVIEW_STEP', hasActiveQuota ? 'function SessionLimitField' : 'const createViewStore')}
+    ${slice('const renderSessionTree =', 'const renderSessionRow =')}
+    return renderSessionTree(workspace, 0);
+  `)
+  const make = (id, total, protectedRows = 0) => ({ workspaceId: id, rows: Array.from({ length: total }, (_, n) => ({
+    id: id + ':' + n, title: 'history ' + n, pinned: n < protectedRows,
+  })) })
+  for (const countActive of hasActiveQuota ? [false, true] : [false]) {
+    const state = { lifted: {} }
+    const options = { countActive, searching: false, sessionLimit: 2 }
+    const parent = make('parent', 19, 4), sibling = make('sibling', 13)
+    const initial = countActive ? 4 : 6
+    const draw = (workspace = parent) => render(state, workspace, options)
+    const titles = workspace => draw(workspace).filter(row => typeof row === 'string')
+    const button = workspace => draw(workspace).find(row => row?.tag === 'button')
+    const expect = (count, label, remaining) => {
+      assert.equal(titles().length, count)
+      assert.deepEqual(button().label, [label, remaining])
+      assert.equal(button().props['aria-expanded'], label === 'sessions.collapse')
+    }
+    expect(initial, 'sessions.expand', 19 - initial)
+    button().props.onClick()
+    expect(initial + 5, 'sessions.expand', 19 - initial - 5)
+    button(sibling).props.onClick()
+    assert.equal(titles(sibling).length, 7)
+    button().props.onClick()
+    expect(initial + 10, 'sessions.expand', 19 - initial - 10)
+    button().props.onClick()
+    expect(19, 'sessions.collapse', undefined)
+    parent.rows.push({ id: 'new', title: 'history 19' })
+    expect(20, 'sessions.collapse', undefined)
+    button().props.onClick()
+    expect(initial, 'sessions.expand', 20 - initial)
+    assert.equal(titles(sibling).length, 7)
+    options.sessionLimit = 0
+    assert.equal(titles().length, 20)
+    assert.equal(button(), undefined)
+    if (hasActiveQuota) {
+      options.sessionLimit = 2
+      options.searching = true
+      assert.equal(titles().length, 20)
+      assert.equal(button(), undefined)
+    }
+  }
+})
+
+
 test('group move: one shared menu entry on every row kind, one dialog for both entry paths', () => {
   const text = clientText()
   // One shared item object, gated PER NAME LAYER (v0.15): a workspace row
@@ -1274,7 +1418,7 @@ test('group move: the header "New group" button doubles as the drop slot', () =>
   assert.match(text, /const groupDropTarget = \(\) => drag !== null && drag\.over && drag\.over\.kind === 'newgroup'/)
   // The slot refuses rows whose layer is off — while hovering AND on drop.
   assert.match(text, /if \(drag\.kind === 'workspace' && !workspaceSlash\) return/, 'hover refused on a disk-only workspace layer')
-  assert.match(text, /if \(\(drag\.kind === 'workspace' && !workspaceSlash\) \|\| \(drag\.kind === 'session' && !sessionSlash\)\) \{/, 'drop refused on a disabled layer')
+  assert.match(text, /if \(\(drag\.kind === 'workspace' && !workspaceSlash\) \|\| \(\(drag\.kind === 'session' \|\| drag\.kind === 'sgroup'\) && !sessionSlash\)\) \{/, 'drop refused on a disabled layer (sessions and session groups share the session layer)')
   assert.match(text, /over: \{ kind: 'newgroup' \}/, 'drag over the button marks the new-group target')
   // The datalist source is snapshotted when the dialog opens, never walked
   // during render: collectGroupPaths covers every workspace + session title,
@@ -1509,7 +1653,9 @@ test('declared groups: they render even with no members to project from (v0.17.0
   // ("workspaces" + a name layer = 'slash'), picker keeps its own variable.
   assert.match(text, /const treeMode = groupBy === 'workspace' && \(workspaceGroupMode !== 'disk' \|\| wsGroups\.active\)\n          \? 'slash'\n          : workspaceGroupMode\n        const built = buildTree\(items, treeMode, wsFolders, folderOrderMap, wsGroups\)/,
     'the main tree passes the workspace bag and the persisted group order')
-  assert.equal((text.match(/buildSessionTree\([^\n]*?(?:sessionsOf|visibleSessionsOf)\(workspace\)/g) || []).length, 2,
+  // Upstream v0.44.0 (issue #29) added sessionGroupTreeOf, the reader the
+  // group drag commits order/nesting from: the third caller of this shape.
+  assert.equal((text.match(/buildSessionTree\([^\n]*?(?:sessionsOf|visibleSessionsOf)\(workspace\)/g) || []).length, 3,
     'every presentation session-tree caller passes the session bag and its workspace scope')
 })
 
@@ -1599,7 +1745,9 @@ test('session drag out of a group: cross-group drops move the row, the workspace
   // The workspace row is the root of the session tree: the one drop target
   // that always exists OUTSIDE every group.
   assert.match(text, /const commitSessionMoveOut = \(workspaceId\) => \{/)
-  assert.match(text, /const wsRootDropActive = \(workspaceId\) => dragMatches\('session'\)/)
+  // v0.44.0 (issue #29): the workspace row is also the way OUT for a NESTED
+  // session group, so this probe accepts both kinds.
+  assert.match(text, /const wsRootDropActive = \(workspaceId\) => drag !== null && drag\.over !== null && drag\.over\.kind === 'ws-root' && drag\.over\.target === workspaceId && \(dragMatches\('session'\) \|\| dragMatches\('sgroup'\)\)/)
   assert.match(text, /over: \{ kind: 'ws-root', target: workspace\.workspaceId \}/)
   assert.match(text, /dropInto: wsRootDropActive\(workspace\.workspaceId\)/)
   assert.match(text, /dropInto && 'bw-drop-into'/)
@@ -1614,7 +1762,10 @@ test('session drag out of a group: cross-group drops move the row, the workspace
   // the drop (row handlers stopPropagation, so only unclaimed drops reach it)
   // and marks itself while such a drag is in flight.
   assert.match(text, /const sessionCouldLeaveGroup = dragMatches\('session'\) && sessionSlash/)
-  assert.match(text, /sessionCouldLeaveGroup && 'bw-root-drop-out'/)
+  // v0.44.0 (issue #29): a NESTED session group leaves its nesting the same
+  // way, so the exit marker is now the union of both.
+  assert.match(text, /const couldLeaveGroup = sessionCouldLeaveGroup \|\| sgroupCouldLeaveGroup/)
+  assert.match(text, /couldLeaveGroup && 'bw-root-drop-out'/)
 
   // Pure helper: the leaf's own text survives, the group comes from the anchor
   // row ('' = the root level, i.e. out of every group).
@@ -1748,29 +1899,36 @@ test('rc.2 first-use Workspace name: display-only substitution, both surfaces (v
   assert.doesNotMatch(text, /renameWorkspace\([^)]*defaultWorkspaceName/)
 })
 
-test('schedule mark: the shipped seat occupant only (v0.23.0)', () => {
+test('leading seat: every shipped occupant renders, with or without inject (v0.23.0, issue #30)', () => {
   const text = clientText()
   // rc.2 deleted packages/schedule/schedule/src/projection.ts, so
   // projectionValues.schedule never exists there: the new source is the seat
   // the SHIPPED browser declares, read off the ledger like the hero occupant.
-  assert.match(text, /const scheduleSeatOf = \(slots\) => \{/)
-  assert.match(text, /slots\.entries\('sidebar\.session\.row\.leading'\)/)
-  assert.match(text, /scheduleSeatReader: \(\) => \{/)
-  // A host without the seat (older dsh, or the Schedule overlay switched off)
-  // renders NOTHING — no probing, no self-drawn substitute.
-  assert.match(text, /const seat = scheduleSeatOf\(slots\)\s*\n\s*if \(!seat\) return null/)
+  // That seat (`sidebar.session.row.leading`) is declared kind:'list', and the
+  // official renderer draws EVERY occupant — so this plugin does too (issue
+  // #30). The Schedule mark (order 10) is only the first of them.
+  assert.match(text, /seatEntriesReader: \(name\) => \{/)
+  assert.match(text, /slots\.entries\(name\)/)
+  assert.match(text, /const leadingSeats = seatEntriesOf \? seatEntriesOf\('sidebar\.session\.row\.leading'\) : EMPTY_LIST/)
+  assert.match(text, /leading\.map\(\(seat, index\) => E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
+  // `inject` is OPTIONAL in the slot contract (ui-slots register inject?):
+  // dsh-session-menu registers leading / hover / row.action with no face at
+  // all, and the old typeof gate silently dropped those occupants.
+  assert.match(text, /if \(!entry \|\| !entry\.component\) return null/)
+  assert.match(text, /if \(typeof entry\.inject === 'function'\) \{/)
+  assert.match(text, /return \{ component: entry\.component, face, t: seatT \}/)
   // The occupant's hooks compartment is bound to the `use<Name>` props the
   // slot renderer would synthesize (its use-sync-external-store shim is not on
   // the client baseline whitelist).
   assert.match(text, /const bindOccupantFace = \(face\) => \{/)
   assert.match(text, /\['use' \+ key\.charAt\(0\)\.toUpperCase\(\) \+ key\.slice\(1\)\] = bindSelectorHook\(observable\)/)
   assert.match(text, /return React\.useSyncExternalStore\(subscribe, getSelection\)/)
-  // Shipped row rule: the leading cell belongs to the mark only while the
+  // Shipped row rule: the leading cell belongs to the list only while the
   // row's own primary state is idle, and never on an archived/blank row.
-  assert.match(text, /const markNode = scheduleSeat && !status && !node\.archived && !node\.blank/)
+  assert.match(text, /const markNode = !status && !node\.archived && !node\.blank && leading\.length > 0/)
   assert.match(text, /: \(markNode \|\| E\('span', \{ className: 'bw-dot' \}\)\)/)
-  // The foreign component renders behind the render-crash boundary.
-  assert.match(text, /E\(QuietBoundary, \{ key: 'schedule-seat' \}, E\(ShippedSeatOccupant/)
+  // Every foreign occupant renders behind the render-crash boundary.
+  assert.match(text, /E\(QuietBoundary, \{ key: 'leading-seat-' \+ index \}/)
 })
 
 test('rc.2 shortcuts: the shadowed browser\'s request channel is consumed here (v0.23.0)', () => {
@@ -2134,13 +2292,20 @@ test('v0.30.2: rowTitleOf grafts the remembered display while the wire stays gro
   const start = text.indexOf('const remembered = (titleCacheRef')
   const end = text.indexOf('// Learn real titles from every snapshot')
   assert.ok(start !== -1 && end !== -1 && start < end, 'rowTitleOf block not found')
-  const { rowTitleOf } = new Function('sessionTitleOf', 'titleCacheRef', 't',
+  const { rowTitleOf } = new Function('sessionTitleOf', 'titleCacheRef', 't', 'titleSourceOf',
     text.slice(start, end) + '\nreturn { rowTitleOf }')(
     (summary, t, remembered) => 'fallback:' + (summary && summary.title),
     { getSnapshot: () => ({ byId: { s1: { title: 'A/prev', display: 'A/prev' } }, rememberAllTitles() {} }) },
-    (k) => k)
+    (k) => k,
+    (summary) => summary && summary.projectionValues ? summary.projectionValues['betterWorkspace/titleSource'] : undefined)
+  const provider = { title: 'bare', projectionValues: { 'betterWorkspace/titleSource': 'provider' } }
+  const user = { title: 'bare', projectionValues: { 'betterWorkspace/titleSource': 'user' } }
+  assert.equal(rowTitleOf('s1', provider, true), 'A/prev',
+    'group-less provider title + remembered display: the grafted title wins')
+  assert.equal(rowTitleOf('s1', user, true), 'fallback:bare',
+    'a user rename ignores the remembered display (issue #25)')
   assert.equal(rowTitleOf('s1', { title: 'bare' }, true), 'A/prev',
-    'group-less wire + remembered display: the grafted title wins')
+    'a missing provenance keeps the legacy shape-based graft')
   assert.equal(rowTitleOf('s1', { title: 'A/kept' }, true), 'fallback:A/kept',
     'a grouped wire title always stands (the display is not consulted)')
   assert.equal(rowTitleOf('s1', { title: 'X/newgroup/leaf' }, true), 'fallback:X/newgroup/leaf',
@@ -2209,7 +2374,7 @@ test('GUARD-510: row indicators render beside the title and remain visible with 
   assert.ok(text.includes('ownerProps: { sessionId: node.id }'),
     'the seat owner receives only the sessionId alpha.2 declares')
   // The owner explicitly requires a persistent indicator beside the title.
-  const labelAt = text.indexOf("className: 'bw-row-label', ref: marquee.titleRef")
+  const labelAt = text.indexOf("className: 'bw-row-label bw-title', ref: marquee.titleRef")
   const trailingAt = text.indexOf('        trailingNode,', labelAt)
   const timeAt = text.indexOf("className: 'bw-row-time'", labelAt)
   const pinAt = text.indexOf("className: 'bw-pin-indicator'", timeAt)
@@ -2525,8 +2690,8 @@ test('v0.36.5: a level is ONE mixed sequence (bare workspaces interleave with gr
   // v0.36.11 adds a fourth walk: "workspaces" + a name layer renders the
   // root-level name tree through the same loop. v0.36.12 adds a fifth:
   // nodeHoldsCurrent walks it to light ancestor folders holding the session.
-  assert.equal((text.match(/for \(const item of levelSeqOf\(/g) || []).length, 5,
-    'every render/active path walks the mixed sequence (root level, group row, plain folder, workspace+name tree, ancestor-active walk)')
+  assert.equal((text.match(/for \(const item of levelSeqOf\(/g) || []).length, 6,
+    'render, active path, and branch quota reset all walk the same mixed sequence')
   // Chain compression rebuilds the folder nodes; the sequence must keep the
   // compressed stand-ins in place or a bare workspace lands next to the wrong row.
   assert.match(text, /const seq = Array\.isArray\(built\.seq\)/,
@@ -2856,10 +3021,14 @@ test('v0.36.10: level-mate groups nest, lift and survive a resting drag', () => 
   // real drop ran or Escape cancelled.
   assert.equal((text.match(/const dragStateRef = React\.useRef\(null\)/g) || []).length, 1,
     'one drag state mirror for the dragEnd fallback')
-  assert.equal((text.match(/dragDroppedRef\.current = true/g) || []).length, 6,
-    'every preventDefault drop marks itself (folder drop, ws drop, owning-row nest, group lift, group reorder, ws drop)')
-  assert.equal((text.match(/dragCancelledRef\.current = false/g) || []).length, 2,
-    'both dragEnds reset the escape flag')
+  // v0.44.0 (issue #29) added three session-group drops (session into a group,
+  // group reorder/nest, group lift onto a workspace row), so the marker count
+  // rises with every preventDefault drop — the point of the assertion is that
+  // NONE of them forgets to mark itself.
+  assert.equal((text.match(/dragDroppedRef\.current = true/g) || []).length, 9,
+    'every preventDefault drop marks itself (folder drop, ws drop, owning-row nest, group lift, group reorder, ws drop, session-group drops)')
+  assert.equal((text.match(/dragCancelledRef\.current = false/g) || []).length, 3,
+    'every dragEnd resets the escape flag (folder, workspace, session group)')
   assert.match(text, /if \(committed \|\| cancelled \|\| !live \|\| live\.kind !== 'folder' \|\| !live\.over\) return/,
     'the folder dragEnd falls back to the armed over only when no drop and no escape happened')
   assert.match(text, /if \(over\.kind === 'folder'\) \{\n            if \(over\.zone === 'before' \|\| over\.zone === 'after'\) commitFolderReorder\(live\.source, over\.target, over\.zone, over\.node\)\n            else commitFolderMoveInto\(live\.source, over\.target\)/,
@@ -2981,4 +3150,399 @@ test('session age filter hides old rows without archiving them', () => {
   assert.match(text, /if \(Array\.isArray\(workspace\.sessionIds\) && visibleSessionsOf\(workspace\)\.length > 0\) return true/)
   assert.match(text, /t\('settings\.sessionAge'\)/)
   assert.match(text, /setPref\('sessionAgeDays', value\)/)
+})
+
+test('closing an expanded workspace restores the per-workspace preview for its own branch only', () => {
+  const source = read('src/client.js')
+  const slice = (start, end) => {
+    const from = source.indexOf(start)
+    const to = source.indexOf(end, from)
+    assert.ok(from >= 0 && to > from)
+    return source.slice(from, to)
+  }
+  const render = new Function('state', 'searching', 'workspace', `
+    const E = (type, props, ...children) => ({ type, props, children })
+    const WorkspaceRow = 'workspace', workspaceVisible = () => true
+    const visibleSessionsOf = entry => entry.sessions
+    const countSessionTree = node => node.sessions.length
+    const buildSessionTree = sessions => ({ sessions, groups: [] })
+    const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
+    const renderSessionRow = node => node.title
+    const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
+    const sessionLimit = 5, countActive = false, currentId = undefined, normalizedQuery = 'no match'
+    const limitLifted = state.lifted
+    const setLimitLifted = update => { state.lifted = update(state.lifted) }
+    const sessionsOpenOf = id => state.open[id] !== false
+    const actions = { setSessionsExpanded: (id, open) => { state.open[id] = open } }
+    const noop = () => undefined, t = key => key, openCtx = noop, wsHasCurrent = noop
+    const wsDropHalf = noop, wsRootDropActive = noop, wsGroupIntoActive = noop
+    const workspaceDragEvents = noop, rowStyleOf = noop, styleEntry = noop
+    const shortcutLabel = noop, shortcutAria = noop, workspaceHoverBody = undefined
+    const ctx = null, activeContextMenu = null, startSession = noop
+    ${slice('const SESSION_PREVIEW_STEP =', 'const createViewStore')}
+    ${slice('const levelSeqOf =', 'const levelTokenOf =')}
+    ${slice('const renderSessionTree =', 'const renderSessionRow =')}
+    ${slice('const clearBranchSessionLimits =', '// Official folderActive semantics')}
+    const renderLevelRows = (level, depth) => levelSeqOf(level).flatMap(item => {
+      if (item.kind === 'ws') return renderWorkspaceEntry({ workspace: item.entry }, depth)
+      if (item.node.kind === 'ws') return renderWorkspaceEntry({ workspace: item.node.workspace }, depth)
+      return renderLevelRows(item.node, depth)
+    })
+    return renderWorkspaceEntry({ workspace }, 0)
+  `)
+  const make = workspaceId => ({
+    workspaceId,
+    sessions: Array.from({ length: 6 }, (_, index) => ({
+      id: `${workspaceId}-${index}`, title: `${workspaceId} ${index}`,
+    })),
+  })
+  const parent = make('parent'), child = make('child'), nested = make('nested'), sibling = make('sibling')
+  parent.sub = { seq: [
+    { kind: 'ws', entry: child },
+    { kind: 'folder', node: { folders: [{ kind: 'ws', workspace: nested }] } },
+  ] }
+  const state = { open: { nested: false }, lifted: {} }
+  const toggle = (id, root = parent, search = false) => render(state, search, root)
+    .find(row => row?.type === 'workspace' && row.props.workspace.workspaceId === id).props.onToggle()
+  const histories = (id, root = parent) => render(state, false, root)
+    .filter(row => typeof row === 'string' && row.startsWith(id + ' ')).length
+  const showMore = (id, root = parent) => render(state, false, root)
+    .find(row => row?.type === 'button' && row.props.key === 'lim-' + id).props.onClick()
+  for (const id of ['parent', 'child']) {
+    assert.equal(histories(id), 5)
+    showMore(id)
+    assert.equal(histories(id), 6)
+  }
+  showMore('sibling', sibling)
+  state.lifted.nested = true // a previously lifted descendant with a saved collapsed toggle
+  toggle('parent', parent, true)
+  assert.deepEqual(state.lifted, { parent: Infinity, child: Infinity, nested: true, sibling: Infinity })
+  assert.deepEqual(state.open, { nested: false })
+  toggle('parent')
+  assert.deepEqual(state.lifted, { sibling: Infinity })
+  assert.deepEqual(state.open, { nested: false, parent: false })
+  assert.equal(histories('parent'), 0)
+  toggle('parent')
+  assert.equal(histories('parent'), 5)
+  assert.equal(histories('child'), 5)
+  assert.equal(histories('nested'), 0)
+  assert.equal(histories('sibling', sibling), 6)
+})
+test('workspace preset inheritance follows the nearest explicit disk ancestor', () => {
+  const workspaces = [
+    { id: 'outer', path: '/repo' },
+    { id: 'packages', path: '/repo/packages' },
+    { id: 'app', path: '/repo/packages/app' },
+    { id: 'unrelated', path: '/repo2' },
+    { id: 'lookalike', path: '/repo-other' },
+  ]
+  assert.equal(normalizeWorkspacePath('/repo/packages/app/'), '/repo/packages/app')
+  assert.equal(normalizeWorkspacePath('C:\\repo\\app\\'), 'c:/repo/app')
+  assert.equal(normalizeWorkspacePath('c:/repo/app'), 'c:/repo/app')
+  assert.equal(normalizeWorkspacePath('/Repo/App'), '/Repo/App', 'POSIX stays case-sensitive')
+  assert.equal(parentWorkspaceIdOf('app', [
+    { id: 'outer', path: 'C:\\Repo' },
+    { id: 'app', path: 'c:/repo/app' },
+  ]), 'outer', 'Windows drive-letter case never breaks the ancestor chain')
+  assert.equal(parentWorkspaceIdOf('app', [
+    { id: 'outer', path: '/Repo' },
+    { id: 'app', path: '/repo/app' },
+  ]), undefined, 'POSIX case-different paths are not ancestors')
+  assert.equal(parentWorkspaceIdOf('app', workspaces), 'packages', 'nearest registered ancestor wins')
+  assert.equal(parentWorkspaceIdOf('packages', workspaces), 'outer')
+  assert.equal(parentWorkspaceIdOf('outer', workspaces), undefined)
+  assert.equal(parentWorkspaceIdOf('unrelated', workspaces), undefined)
+  assert.equal(parentWorkspaceIdOf('lookalike', workspaces), undefined, 'a prefix without a / boundary is not an ancestor')
+
+  // No override anywhere: the host leaves the request alone (global default).
+  assert.equal(resolveEffectivePreset('app', workspaces, {}), null)
+  // The outer workspace flows down to every inner workspace.
+  assert.deepEqual(resolveEffectivePreset('packages', workspaces, { outer: 'ptc' }),
+    { presetId: 'ptc', sourceWorkspaceId: 'outer' })
+  assert.deepEqual(resolveEffectivePreset('app', workspaces, { outer: 'ptc' }),
+    { presetId: 'ptc', sourceWorkspaceId: 'outer' })
+  // An inner override breaks the link for itself and its own children only.
+  assert.deepEqual(resolveEffectivePreset('app', workspaces, { outer: 'ptc', packages: 'minimal' }),
+    { presetId: 'minimal', sourceWorkspaceId: 'packages' })
+  assert.equal(resolveEffectivePreset('unrelated', workspaces, { outer: 'ptc' }), null)
+  // Defensive: an empty preset string is not an override.
+  assert.equal(resolveEffectivePreset('app', workspaces, { outer: '', packages: '' }), null)
+
+  const host = read('src/workspace-presets.js')
+  assert.match(host, /ctx\.inject\(\['workspaceRegistry', 'sessionController'\]/)
+  assert.match(host, /controller\.create = patchedCreate/)
+  assert.match(host, /agentPreset: effective/)
+  assert.match(host, /if \(!request \|\| request\.agentPreset !== undefined\) return await originalCreate/)
+  assert.match(host, /isPresetResolutionError/)
+})
+
+test('workspace preset state lives in the plugin store, not Config', () => {
+  const index = read('src/index.js')
+  assert.doesNotMatch(index, /workspacePresets: Schema/, 'overrides are not a Config field')
+  assert.match(index, /openPresetStore\(\{ warn \}\)/)
+  assert.match(index, /installWorkspacePresetInheritance\(ctx/)
+  assert.match(index, /registerWorkspacePresetApi\(ctx, presetStore/)
+  assert.match(index, /importLegacyWorkspacePresets\(ctx, presetStore/)
+  assert.match(index, /whenReady: \(\) => legacyReady/)
+  const pkg = JSON.parse(read('package.json'))
+  assert.ok(pkg.files.includes('src/workspace-presets.js'), 'the host helper ships')
+  assert.ok(pkg.files.includes('src/preset-store.js'), 'the state store ships')
+
+  const host = read('src/workspace-presets.js')
+  assert.match(host, /export const PRESET_API_PREFIX = '\/api\/better-workspace\/presets'/)
+  assert.match(host, /connection\.fetch\.register/)
+  assert.match(host, /kind: 'prefix'/)
+  assert.match(host, /trustedNodeRequest/)
+
+  const text = clientText()
+  assert.match(text, /HOST_CONFIG_FIELDS = new Set\(\['compactChains', 'statusPulse', 'styling', 'appearance'\]\)/)
+  assert.doesNotMatch(text, /scopeSet\('workspacePresets'/)
+  assert.match(text, /const PRESET_API = '\/api\/better-workspace\/presets'/)
+  assert.match(text, /globalThis\.__DSH_TRANSPORT__/)
+  assert.match(text, /const loadWorkspacePresetOverrides = /)
+  assert.match(text, /const WS_PRESET_INHERIT = '__inherit__'/)
+  assert.match(text, /const inheritedWorkspacePresetOf = /)
+  assert.match(text, /const useWorkspacePresetOverrides = /)
+  assert.match(text, /persistWorkspacePresetOverride\(payload\.workspaceId, presetId\)/)
+  assert.match(text, /saveOverride: \(presetId\) => persistWorkspacePresetOverride/)
+  assert.match(text, /picked === WS_PRESET_INHERIT/)
+  assert.match(text, /const presetBlankSwitchStale = \(result\) =>/)
+  assert.match(text, /scope key is already bound to a parent/)
+  assert.match(text, /onApplied\(result\.cleared === true, result\.blankStale === true\)/)
+  assert.match(text, /const staleText = staleLabel === 'wsPreset\.savedBlankStale' \? t\('wsPreset\.done'\) : staleLabel/)
+  assert.match(text, /text: blankStale \? staleText : cleared \? t\('wsPreset\.resetDone'\) : t\('wsPreset\.done'\)/)
+  assert.match(text, /inheritLabel \+ \(effectiveInherited \? ' \(' \+ nameOf\(effectiveInherited\) \+ '\)' : ''\)/)
+
+  const locales = read('src/client.locales.js')
+  for (const key of ['wsPreset.inheritFrom', 'wsPreset.inheritGlobal', 'wsPreset.inheritedFrom', 'wsPreset.ownOverride', 'wsPreset.resetDone', 'wsPreset.saveFailed', 'wsPreset.savedBlankStale']) {
+    assert.equal((locales.match(new RegExp("'" + key.replace('.', '\\.') + "'", 'g')) || []).length, 21, key + ' exists in all 21 dictionaries')
+  }
+})
+
+test('preset store persists explicit overrides atomically and tolerates malformed data', async () => {
+  assert.match(presetStoreFile({ DSH_HOME: '/tmp/home' }), /\/tmp\/home\/storages\/better-workspace\/presets\.json$/)
+  assert.deepEqual(normalizePresetStore({ workspaces: { a: { presetId: 'ptc' }, b: { presetId: '' }, c: 1 } }).workspaces,
+    { a: { presetId: 'ptc' } }, 'malformed records drop without failing the store')
+
+  const dir = await mkdtemp(join(tmpdir(), 'bw-preset-store-'))
+  try {
+    const file = join(dir, 'presets.json')
+    const store = await openPresetStore({ file })
+    assert.deepEqual(store.map(), {})
+    // Two concurrent writers must both survive the serialized write chain.
+    await Promise.all([store.setOverride('w1', 'ptc'), store.setOverride('w2', 'minimal')])
+    assert.deepEqual(store.map(), { w1: 'ptc', w2: 'minimal' })
+    const reopened = await openPresetStore({ file })
+    assert.deepEqual(reopened.map(), { w1: 'ptc', w2: 'minimal' }, 'state survives a restart')
+    await reopened.clearOverride('w1')
+    assert.deepEqual((await openPresetStore({ file })).map(), { w2: 'minimal' }, 'clearing one override restores inheritance only for it')
+
+    await writeFile(file, 'not json', 'utf8')
+    assert.deepEqual((await openPresetStore({ file })).map(), {}, 'a corrupt store starts empty')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy preset import writes a one-shot marker that survives restarts and clears', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bw-preset-legacy-'))
+  try {
+    const file = join(dir, 'presets.json')
+    const store = await openPresetStore({ file })
+    assert.equal(store.needsLegacyImport(), true)
+    await store.setOverride('w1', 'ptc')
+    await store.importLegacy({ w1: 'minimal', w2: 'cordis', '': 'ignored' })
+    assert.deepEqual(store.map(), { w1: 'ptc', w2: 'cordis' }, 'an explicit choice is never overwritten')
+    assert.equal(store.needsLegacyImport(), false, 'the marker is written even with existing entries')
+    await store.clearOverride('w1')
+    assert.deepEqual(store.map(), { w2: 'cordis' })
+    assert.equal(store.needsLegacyImport(), false)
+    const reopened = await openPresetStore({ file })
+    await reopened.importLegacy({ w1: 'minimal' })
+    assert.deepEqual(reopened.map(), { w2: 'cordis' }, 'a cleared override is never re-imported')
+    await reopened.setOverride('w3', 'ptc')
+    assert.equal((await openPresetStore({ file })).needsLegacyImport(), false, 'ordinary writes preserve the marker')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy preset import recovers the newest standing blank per workspace', () => {
+  const workspaces = [
+    { id: 'w1', sessionIds: ['s1', 's2'] },
+    { id: 'w2', sessionIds: ['s3'] },
+    { id: 'w3', sessionIds: ['s4'] },
+    { id: 'w4', sessionIds: ['s5'] },
+    { id: 'w5', sessionIds: ['s6'] },
+    { id: 'w6', sessionIds: ['s7'] },
+  ]
+  const summaries = [
+    { sessionId: 's1', blank: true, updatedAt: 10 },
+    { sessionId: 's2', blank: true, updatedAt: 20 },
+    { sessionId: 's3', blank: false, updatedAt: 30 },
+    { sessionId: 's4', blank: true, origin: 'subagent', updatedAt: 40 },
+    { sessionId: 's5', blank: true, parentSessionId: 'parent', updatedAt: 50 },
+    { sessionId: 's6', blank: true, updatedAt: 60 },
+    { sessionId: 's7', blank: true, updatedAt: 70 },
+  ]
+  const headers = [
+    { id: 's1', agentPreset: 'minimal' },
+    { id: 's2', agentPreset: 'ptc' },
+    { id: 's3', agentPreset: 'cordis' },
+    { id: 's4', agentPreset: 'cordis' },
+    { id: 's5', agentPreset: 'cordis' },
+    { id: 's6', agentPreset: 'global' },
+    { id: 's7', agentPreset: 'minimal', parentSession: 'parent' },
+  ]
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId: 'global' }),
+    { w1: 'ptc' },
+    'newest non-delegated blank wins; the global default is inheritance, not an override',
+  )
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId: undefined }),
+    { w1: 'ptc', w5: 'global' },
+    'without a known default every explicit blank preset is preserved; a header-level parent link still filters out',
+  )
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers: [], defaultId: 'global' }),
+    {},
+    'a blank whose header is gone contributes nothing',
+  )
+})
+
+test('legacy preset import prefers the live agentPreset projection over the creation header', () => {
+  const workspaces = [
+    { id: 'w1', sessionIds: ['s1'] },
+    { id: 'w2', sessionIds: ['s2'] },
+    { id: 'w3', sessionIds: ['s3'] },
+  ]
+  const summaries = [
+    // Choosing a workspace default appends agent-preset/selected and leaves the
+    // creation header untouched, so the projection is the authoritative value.
+    {
+      sessionId: 's1', blank: true, updatedAt: 10,
+      projections: { kind: 'cached', asOfSeq: 4, values: { agentPreset: 'minimal' } },
+    },
+    { sessionId: 's2', blank: true, updatedAt: 20, projections: { values: {} } },
+    { sessionId: 's3', blank: true, updatedAt: 30, projections: { values: { agentPreset: 'cordis' } } },
+  ]
+  const headers = [
+    { id: 's1', agentPreset: 'standard' },
+    { id: 's2', agentPreset: 'ptc' },
+    // s3 has no persisted header at all; the projection alone must carry it.
+  ]
+  assert.deepEqual(
+    collectLegacyPresetCandidates({ workspaces, summaries, headers, defaultId: 'standard' }),
+    { w1: 'minimal', w2: 'ptc', w3: 'cordis' },
+    'projection wins, an empty projection falls back to the header, and a projection without a header still migrates',
+  )
+})
+
+test('legacy preset import reads summaries, headers, and the host default once', async () => {
+  const workspaces = [{ id: 'w1', sessionIds: ['s1'] }]
+  const store = {
+    imported: null,
+    needsLegacyImport: () => true,
+    async importLegacy(candidates) { this.imported = candidates; return {} },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController', 'sessionPersistence'])
+      callback({
+        workspaceRegistry: { list: () => workspaces },
+        sessionController: {
+          async list() {
+            return { items: [{
+              sessionId: 's1', blank: true, updatedAt: 1,
+              projections: { values: { agentPreset: 'minimal' } },
+            }] }
+          },
+        },
+        sessionPersistence: { async list() { return [{ header: { id: 's1', agentPreset: 'standard' } }] } },
+        get(name) { return name === 'agentPresets' ? { defaultId: 'global' } : undefined },
+        effect(callback) { callback() },
+      })
+    },
+  }
+  await importLegacyWorkspacePresets(ctx, store, { timeoutMs: 500 })
+  assert.deepEqual(store.imported, { w1: 'minimal' }, 'the async path reads the projection, not the creation header')
+})
+
+test('workspace preset inheritance waits for the one-shot legacy import', async () => {
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const calls = []
+  const workspaces = [{ id: 'w1', path: '/repo' }]
+  const sessionController = {
+    async create(request) { calls.push(request); return { sessionId: 's' } },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController'])
+      callback({
+        workspaceRegistry: { list: () => workspaces, async resolveByPath() { return undefined } },
+        sessionController,
+        effect(callback) { callback() },
+      })
+    },
+  }
+  installWorkspacePresetInheritance(ctx, {
+    getOverrides: () => ({ w1: 'ptc' }),
+    whenReady: () => gate,
+  })
+  const pending = sessionController.create({ workspaceId: 'w1' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.length, 0, 'creation is gated until the import settles')
+  release()
+  await pending
+  assert.equal(calls[0].agentPreset, 'ptc')
+})
+
+test('host create interception injects the inherited preset and respects explicit ones', async () => {
+  const workspaces = [
+    { id: 'outer', path: '/repo' },
+    { id: 'app', path: '/repo/app' },
+  ]
+  const calls = []
+  let failNext = null
+  const sessionController = {
+    async create(request) {
+      calls.push(request)
+      if (failNext !== null) { const error = failNext; failNext = null; throw error }
+      return { sessionId: 's' }
+    },
+  }
+  const workspaceRegistry = {
+    list: () => workspaces,
+    async resolveByPath(path) { return workspaces.find((workspace) => workspace.path === path) },
+  }
+  const ctx = {
+    inject(names, callback) {
+      assert.deepEqual(names, ['workspaceRegistry', 'sessionController'])
+      callback({
+        workspaceRegistry,
+        sessionController,
+        effect(callback) { callback() },
+      })
+    },
+  }
+  installWorkspacePresetInheritance(ctx, { getOverrides: () => ({ outer: 'ptc' }) })
+
+  await sessionController.create({ workspaceId: 'app' })
+  assert.equal(calls.at(-1).agentPreset, 'ptc', 'an inner workspace inherits the outer override')
+
+  await sessionController.create({ cwd: '/repo/app' })
+  assert.equal(calls.at(-1).agentPreset, 'ptc', 'cwd is resolved through the registry')
+
+  await sessionController.create({ workspaceId: 'app', agentPreset: 'cordis' })
+  assert.equal(calls.at(-1).agentPreset, 'cordis', 'an explicit preset is never replaced')
+
+  await sessionController.create({ workspaceId: 'elsewhere' })
+  assert.equal(calls.at(-1).agentPreset, undefined, 'an unknown workspace keeps the host default')
+
+  const deleted = Object.assign(new Error('unknown preset'), { code: 'agent-preset/not-found' })
+  failNext = deleted
+  await sessionController.create({ workspaceId: 'app' })
+  assert.equal(calls.at(-1).agentPreset, undefined, 'a stale override falls back to the original request')
 })

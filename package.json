@@ -43,6 +43,8 @@
     "src/client.locales.js",
     "src/client.styles.js",
     "src/title-source.js",
+    "src/preset-store.js",
+    "src/workspace-presets.js",
     "cordis.patch.yml",
     "dsh.plugin.json",
     "README.md",
@@ -66,7 +68,7 @@
     "scripts/migrate-profile.mjs"
   ],
   "scripts": {
-    "test": "node --test tests/smoke.mjs tests/operations.mjs tests/service-dom.mjs tests/titles.mjs tests/board.mjs tests/group-tools.mjs tests/group-menu.mjs tests/group-picker.mjs tests/hero-group-create.mjs tests/indicators.mjs tests/migrate-profile.mjs tests/workspace-groups.mjs",
+    "test": "node --test tests/smoke.mjs tests/operations.mjs tests/service-dom.mjs tests/titles.mjs tests/board.mjs tests/group-tools.mjs tests/group-menu.mjs tests/group-picker.mjs tests/hero-group-create.mjs tests/indicators.mjs tests/migrate-profile.mjs tests/workspace-groups.mjs tests/session-groups.mjs tests/session-quota.mjs",
     "version": "node -e \"const fs=require('fs');const m=JSON.parse(fs.readFileSync('dsh.plugin.json','utf8'));const v=JSON.parse(fs.readFileSync('package.json','utf8')).version;m.version=v;fs.writeFileSync('dsh.plugin.json',JSON.stringify(m,null,2)+'\\n')\" && git add dsh.plugin.json"
   },
   "keywords": [
