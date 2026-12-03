@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
         catch { setError(t('batch.stale')) }
         finally { setBusy(false) }
       }
-      return E(ui.Modal, { open: true, title: t('batch.title'), closeLabel: t('close'),
+      return E(ui.Modal, { open: true, title: t('batch.plan.title'), closeLabel: t('close'),
         onClose: busy ? () => {} : onClose,
         footer: E('div', { className: 'bw-modal-actions' },
           E('button', { type: 'button', disabled: busy, onClick: onClose }, t('close')),

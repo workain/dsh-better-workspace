@@ -1,0 +1,1 @@
+{"control_unmigrated_reads_empty": "pass", "first_write_after_migration_single_row": "pass", "idempotent": "pass", "migrated_settings_read_back": "pass", "old_package_settings_row": "pass"}

@@ -3,6 +3,15 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.18 — 2026-12-03
+
+- chore (hc#2238): merged upstream v0.45.0 into the Workain line. This is a merge, not a rebase, so the merged history of #5 and #6 stays intact. It brings in upstream 0.42.0–0.45.0: emoji icons (#24), the provider-icon DOM contract (#23), rc.2 Menu anchors, user-rename authority (#25), draggable session groups and batch move (#29), configurable session quota (#26/#28), the add-workspace panel reset fix (#31) and workspace preset inheritance (#32).
+- Upstream 0.47.0/0.47.1 are deliberately **not** merged. 0.47.0 replaces title-encoded groups with host-stored group records (`groups.json`, `/api/better-workspace/groups/*`). Every Workain grouping feature is built on title and Config groups: the agent grouping tools, GUARD-507/508/512, board managing scopes, and the workspace groups from the profile Config. There is no 0.46.x, so there is nothing compatible to cherry-pick.
+- Resolutions that keep our behaviour: our rc.5 anchors without `getAnchorRect` (GUARD-507); upstream's `bw-row-label bw-title` label class combined with our GUARD-510 trailing indicators; upstream's issue #25 title-cache fix, which replaces our equivalent fix, while `rowTitleOf` keeps ours (a user title is returned verbatim).
+- The Config contract (`groups` / `workspaceGroups` / `workspaceOrder`, docs/workspace-groups-config.md) is unchanged. `engines.dsh` stays `>=0.2.2-rc.1`, which dsh's loader (`semver.satisfies`, `includePrerelease`) accepts for 0.2.2-rc.5.
+- fix: upstream 0.44.0 added a `batch.title` key ("Selected sessions", the multi-select bar) to all 21 dictionaries, and ours already used `batch.title` for the group-plan dialog ("Review group changes"). The later duplicate won silently, so the plan dialog lost its title; the browser e2e caught it. The dialog now uses its own key `batch.plan.title`.
+- test: `npm test` now also runs upstream's `tests/session-groups.mjs` and `tests/session-quota.mjs`, plus the new `tests/locale-keys.mjs` (no dictionary declares a key twice; the dialog and the bar use different keys). Result: 216/216. Browser e2e on npm dsh 0.2.2-rc.5: `run.py`, `groups.py` and `migrate.py` pass. A throwaway Host renders an importer-shaped Config (Tasks/20261203_hc2238_upstream_merge).
+
 ## v0.41.0-workain.17-wsgroups.2 — 2026-12-02
 
 - chore: rebased onto v0.41.0-workain.16-scoped.2 (the ROAST #5 B1 settings-row migration); wsgroups.1 was the same change on scoped.1.
