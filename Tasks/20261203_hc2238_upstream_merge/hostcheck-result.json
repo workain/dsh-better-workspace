@@ -1,0 +1,70 @@
+{
+  "dsh_version": "0.2.2-rc.5",
+  "plugin_version": "0.45.0-workain.18",
+  "port_1": 37315,
+  "boot1_page_errors": 0,
+  "config_written": {
+    "groups": [
+      {
+        "path": [
+          "Inbox"
+        ],
+        "order": 0,
+        "hcGroupId": 1
+      },
+      {
+        "path": [
+          "Inbox",
+          "ROAST"
+        ],
+        "color": "#d03c3c",
+        "order": 1,
+        "hcGroupId": 7
+      },
+      {
+        "path": [
+          "Workain"
+        ],
+        "order": 2
+      }
+    ],
+    "workspaceGroups": {
+      "19eb068f-5d5c-4b8c-9067-580898a6271f": [
+        "Inbox",
+        "ROAST"
+      ],
+      "6325cc53-fb83-419f-b556-30eae3c66ef6": [
+        "Inbox"
+      ]
+    },
+    "workspaceOrder": [
+      "6325cc53-fb83-419f-b556-30eae3c66ef6",
+      "19eb068f-5d5c-4b8c-9067-580898a6271f"
+    ]
+  },
+  "port_2": 44139,
+  "tree_lines": [
+    "Workspaces",
+    "Inbox",
+    "ROAST/Container A",
+    "same/Two",
+    "same/One",
+    "g",
+    "Other",
+    "now",
+    "Managing",
+    "now",
+    "Container B",
+    "same/Other",
+    "New session",
+    "Workain"
+  ],
+  "order_ok": true,
+  "inbox_row_key": 1,
+  "workain_empty_group_rendered": true,
+  "host_half_preset_api": {
+    "status": 200,
+    "body": "{\"ok\":true,\"value\":{\"overrides\":{}}}"
+  },
+  "boot2_page_errors": 0
+}

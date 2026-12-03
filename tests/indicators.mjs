@@ -41,7 +41,7 @@ test('badge belongs to its row id immediately after the title, independent of qu
   const badge = code.slice(code.indexOf('const trailingNode ='), code.indexOf('// Official mirror surface'))
   assert.match(badge, /ownerProps: \{ sessionId: node\.id \}/)
   assert.doesNotMatch(badge, /sessionActions\.quick|currentId|currentSession/)
-  const row = code.slice(code.indexOf("E('span', { className: 'bw-row-label', ref: marquee.titleRef }, title)"))
+  const row = code.slice(code.indexOf("E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title)"))
   assert.ok(row.indexOf('trailingNode,') < row.indexOf("className: 'bw-row-time'"))
 })
 
