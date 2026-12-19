@@ -4963,8 +4963,19 @@ window.__ModuleLoader__.load({
 
       const accounted = new Set()
       for (const workspace of items || []) for (const id of workspace.sessionIds || []) accounted.add(id)
+      // harness-control#2749: "Ungrouped" is a CLAIM -- that no workspace owns
+      // the session. Before the workspace stream's first baseline (`phase`
+      // 'pending') `items` is empty because nothing has arrived yet, not because
+      // there are no workspaces, and the session stream is independent of it, so
+      // every session used to be rendered under Ungrouped, apart from the
+      // folders that own it, until the baseline landed (first load, a reconnect
+      // that re-seeds, a slow Host). Hold the bucket empty until the inventory
+      // is known; the tree's empty state already shows '…' for 'pending'. A
+      // stream that FAILED before any baseline ('error') will not deliver one,
+      // so the sessions are shown rather than hidden forever.
+      const workspacesUnknown = phase === 'pending' && workspaceStreamState !== 'error'
       const ungrouped = []
-      if (list && Array.isArray(list.ids)) {
+      if (!workspacesUnknown && list && Array.isArray(list.ids)) {
         for (const id of list.ids) {
           const summary = list.byId[id]
           if (accounted.has(id) || !sessionVisible(summary, currentId, archivedSet, archivedFilter)) continue
