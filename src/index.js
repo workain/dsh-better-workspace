@@ -65,6 +65,8 @@ export const Config = Schema === null
       color: Schema.string(),
       order: Schema.number(),
       hcGroupId: Schema.any(),
+      // Opaque metadata identity, unrelated to HC IDs or access grants.
+      settingsId: Schema.string(),
     })).default([]).volatile(),
     workspaceGroups: Schema.dict(Schema.array(Schema.string())).default({}).volatile(),
     workspaceOrder: Schema.array(Schema.string()).default([]).volatile(),
@@ -72,7 +74,14 @@ export const Config = Schema === null
 
 export const inject = ['sessionProjections', 'typert', 'sessionQuery', 'workspaceRegistry', 'remoteAccess']
 
-export async function apply(ctx) {
+export async function apply(ctx, config) {
+  // Read-only Host bridge: settings derives exact folders from this live source.
+  try {
+    const { mountSettingsHierarchy } = await import('./settings-hierarchy.js')
+    mountSettingsHierarchy(ctx, config)
+  } catch (error) {
+    console.warn('[dsh-better-workspace] folder settings unavailable:', error.message)
+  }
   const log = ctx && ctx.logger && typeof ctx.logger.info === 'function'
     ? (msg) => ctx.logger.info(msg)
     : (msg) => console.log(msg)

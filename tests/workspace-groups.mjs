@@ -117,6 +117,7 @@ const STORED = () => ({
   workspaceGroups: { a: ['Inbox', 'ROAST'], b: ['Workain'], c: ['Inbox'] },
   workspaceOrder: ['c', 'b', 'a'],
 })
+const SETTINGS_ID = /^wfg-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const write = (stored, builder) => applyOps(stored, builder(plain(stored)))
 
 test('move a workspace: only its membership changes', () => {
@@ -128,7 +129,9 @@ test('move a workspace: only its membership changes', () => {
 test('move to a new group: the declaration is appended, the others keep every field', () => {
   const before = STORED()
   const after = write(before, s => h.cfgSetWorkspaceGroupOps(s.groups, 'c', ['Workain', 'New']))
-  eq(after.groups, [...before.groups, { path: ['Workain', 'New'] }])
+  const { settingsId, ...created } = after.groups.at(-1)
+  assert.match(settingsId, SETTINGS_ID, 'a new group gets a durable settings identity')
+  eq([...after.groups.slice(0, -1), created], [...before.groups, { path: ['Workain', 'New'] }])
   eq(after.workspaceGroups, { ...before.workspaceGroups, c: ['Workain', 'New'] })
 })
 
@@ -163,7 +166,9 @@ test('move a group under another: members follow, nothing else moves', () => {
 test('add and delete a group touch only the groups array', () => {
   const before = STORED()
   const added = write(before, s => h.cfgAddGroupOps(s.groups, ['Empty']))
-  eq(added, { ...before, groups: [...before.groups, { path: ['Empty'] }] })
+  const { settingsId, ...created } = added.groups.at(-1)
+  assert.match(settingsId, SETTINGS_ID, 'a new group gets a durable settings identity')
+  eq({ ...added, groups: [...added.groups.slice(0, -1), created] }, { ...before, groups: [...before.groups, { path: ['Empty'] }] })
   assert.equal(h.cfgAddGroupOps(before.groups, ['Inbox']), null, 'an existing declaration is not duplicated')
   const removed = write(added, s => h.cfgRemoveGroupOps(s.groups, ['Empty']))
   eq(removed, before)

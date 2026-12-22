@@ -987,9 +987,18 @@ window.__ModuleLoader__.load({
      */
     const cfgKeyOf = (segs) => segs.join('/')
     const cfgHasPrefix = (path, prefix) => prefix.length > 0 && path.length >= prefix.length && prefix.every((seg, i) => path[i] === seg)
-    const cfgWithGroup = (groups, segs) => (segs.length === 0 || groups.some((g) => cfgKeyOf(cfgPathOf(g && g.path)) === cfgKeyOf(segs))
-      ? groups
-      : [...groups, { path: segs }])
+    const cfgWithGroup = (groups, segs) => {
+      let next = groups
+      // Native ConfigForm mutation: persist opaque metadata IDs with every new
+      // declaration, including implicit ancestors. Host settings trusts only
+      // persisted config, never an ID or membership asserted by a settings RPC.
+      for (let length = 1; length <= segs.length; length += 1) {
+        const path = segs.slice(0, length)
+        if (next.some(g => JSON.stringify(cfgPathOf(g && g.path)) === JSON.stringify(path))) continue
+        next = [...next, { path, settingsId: 'wfg-' + crypto.randomUUID() }]
+      }
+      return next
+    }
     /** Put one workspace into a group (segs), or take it out of every group ([]). */
     const cfgSetWorkspaceGroupOps = (rawGroups, workspaceId, segs) => {
       const nextGroups = cfgWithGroup(rawGroups, segs)
@@ -1011,7 +1020,8 @@ window.__ModuleLoader__.load({
         const next = cfgHasPrefix(path, oldSegs) ? swap(path) : path
         if (next !== path) touched = true
         const key = cfgKeyOf(next)
-        if (seen.has(key)) continue
+        // Never merge distinct setting identities by renaming into an existing group.
+        if (seen.has(key)) throw new Error('folder-settings-name-collision')
         seen.add(key)
         groups.push(next === path ? g : { ...g, path: next })
       }
@@ -1021,7 +1031,7 @@ window.__ModuleLoader__.load({
         if (cfgHasPrefix(path, oldSegs)) ops.push({ op: 'set', path: ['workspaceGroups', id], value: swap(path) })
       }
       if (!touched && ops.length === 0) return null
-      ops.unshift({ op: 'set', path: ['groups'], value: cfgWithGroup(groups, touched ? [] : newSegs) })
+      ops.unshift({ op: 'set', path: ['groups'], value: cfgWithGroup(groups, newSegs) })
       return ops
     }
     /** Declare a new (possibly empty) group. null = already declared. */
@@ -4269,7 +4279,7 @@ window.__ModuleLoader__.load({
         shippedBrowserFace, seatEntriesReader, trailingSeatSource,
         officialT,
         presetFaceOf,
-        contextMenuFaceOf, setMenuBridge, bindingStore, refreshCatalog, readTitles, workspaceBoardActions, startSessionInGroup,
+        contextMenuFaceOf, setMenuBridge, bindingStore, refreshCatalog, readTitles, workspaceBoardActions, startSessionInGroup, objectSettingsActions,
         t,
       } = props
       // Issue #13: local reads and writes go through OUR store instance, never
@@ -7808,6 +7818,7 @@ window.__ModuleLoader__.load({
         const deleteFolderEntry = { id: 'delete-folder', label: t('menu.deleteGroup'), icon: icon('IconTrashOutline16', 16), danger: true }
         const deleteSgroupEntry = { id: 'delete-sgroup', label: t('menu.deleteGroup'), icon: icon('IconTrashOutline16', 16), danger: true }
         if (ctx.kind === 'folder') return [
+          ...objectSettingsEntries(ctx.kind, ctx.payload),
           { id: 'rename-folder', label: t('menu.renameFolder'), icon: icon('IconEditOutline16', 16) },
           ...(ctx.payload && ctx.payload.empty ? [deleteFolderEntry] : []),
           { type: 'separator', id: 'bw-sep' },
@@ -7815,6 +7826,7 @@ window.__ModuleLoader__.load({
           customizeEntry,
         ]
         if (ctx.kind === 'workspace') return [
+          ...objectSettingsEntries(ctx.kind, ctx.payload),
           { id: 'service-binding', label: t('service.choose') },
           ...boardActions(ctx.payload.workspaceId),
           { id: 'rename', label: ot ? ot('rename') : t('menu.rename'), icon: icon('IconEditOutline16', 16) },
@@ -7836,6 +7848,7 @@ window.__ModuleLoader__.load({
           return sessionMenuEntriesFor(ctx.payload || {})
         }
         return [
+          ...objectSettingsEntries(ctx.kind, ctx.payload),
           ...(bindingStore.getSnapshot().value?.serviceSessions?.['group:' + ctx.payload.workspaceId + ':' + ctx.payload.path]
             ? [{ id: 'open-manager', label: t('service.open') }] : []),
           { id: 'service-binding', label: t('service.choose') },
@@ -7849,9 +7862,28 @@ window.__ModuleLoader__.load({
           customizeEntry,
         ]
       }
+      const objectSettingsEntries = (kind, payload) => {
+        if (typeof objectSettingsActions !== 'function') return []
+        if (kind === 'workspace') return objectSettingsActions({ kind, workspaceId: payload.workspaceId, displayTitle: payload.title || payload.leaf })
+        if (kind !== 'folder') return kind === 'sgroup' ? objectSettingsActions({ kind: 'session-folder', unsupported: true }) : []
+        // Identity is taken from the raw tree's disk owner and the persisted
+        // declaration. Joined display labels are NEVER used as authority.
+        const identity = folderIdentityIndex.get(payload.idPath)
+        const declarations = (wsGroupsValue?.groups || []).filter(g => Array.isArray(g.path) && g.path.join('/') === payload.path)
+        if (!cfgMode || !identity || declarations.length !== 1 || !/^wfg-[a-f0-9-]{36}$/.test(declarations[0].settingsId || '')) {
+          return objectSettingsActions({ kind: 'workspace-folder', unsupported: true })
+        }
+        return objectSettingsActions({ kind: 'workspace-folder', ownerId: identity.ownerId, settingsId: declarations[0].settingsId, displayTitle: payload.path })
+      }
       const handleCtxPick = (id) => {
         const current = ctx
         if (current === null) return
+        const settingsEntry = objectSettingsEntries(current.kind, current.payload).find(entry => entry.id === id)
+        if (settingsEntry) {
+          if (!settingsEntry.disabled && typeof settingsEntry.run === 'function') settingsEntry.run()
+          setCtx(null)
+          return
+        }
         if (id === 'customize') {
           const payload = current.payload
           const name = current.kind === 'workspace' ? (payload.title || payload.leaf)
@@ -8951,6 +8983,10 @@ window.__ModuleLoader__.load({
         // which keeps the local menu) and the live action bridge its contribution
         // reads. The getter is what openCtx probes on every right-click.
         contextMenuFaceOf: () => contextMenus,
+        objectSettingsActions: target => {
+          const service = ctx.get('workspaceObjectSettings')
+          return service && typeof service.actions === 'function' ? service.actions(target) : []
+        },
         setMenuBridge,
         // Issue #13: the PRIVATE store face — a stable getter like presetFaceOf
         // (the slot renderer caches inject results; keep the same discipline
