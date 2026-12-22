@@ -18,7 +18,7 @@ export function entryHelpers(operations, modules = {}) {
   const React = { Component: class {}, createElement: () => {} }
   vm.runInNewContext(text, { injectedOperations: operations,
     window: { __ModuleLoader__: { load: ({ factory }) => { result = factory(id => modules[id] || (id === 'react' ? React : {})) } } },
-    console, setTimeout, clearTimeout, Map, Set,
+    console, setTimeout, clearTimeout, Map, Set, crypto: globalThis.crypto,
   })
   return result.helpers
 }
