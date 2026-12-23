@@ -3,6 +3,13 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.22 — 2026-12-23
+
+- feat (workain/harness-control#2854): session rows are real links while the optional client service `sessionLinks` (plugin `session-links`, workain/dsh-workain-plugins#26) is present. The title is an `<a href>`, so the browser handles ctrl/cmd/shift/middle click on it; ctrl/cmd/middle click on the rest of the row calls `openInNewWindow`. A plain click still opens the session in place.
+- Unchanged: batch selection, double-click rename, dragging the row (the link itself is not draggable) and archived rows, which explain instead of opening. Archived rows, rows in an open selection and the blank "new session" row carry no link; a blank session has no address until its first message.
+- The service is looked up softly and never required. It may arrive after the tree has rendered and may go away again; without it a row renders exactly as before.
+- test: `tests/session-links.mjs` runs the whole plugin in jsdom against fake Host services and a fake `sessionLinks`.
+
 ## v0.45.0-workain.18 — 2026-12-03
 
 - chore (hc#2238): merged upstream v0.45.0 into the Workain line. This is a merge, not a rebase, so the merged history of #5 and #6 stays intact. It brings in upstream 0.42.0–0.45.0: emoji icons (#24), the provider-icon DOM contract (#23), rc.2 Menu anchors, user-rename authority (#25), draggable session groups and batch move (#29), configurable session quota (#26/#28), the add-workspace panel reset fix (#31) and workspace preset inheritance (#32).

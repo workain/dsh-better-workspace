@@ -9,6 +9,32 @@ window.__ModuleLoader__.load({
       getSnapshot: () => slots.getVersion(name),
       subscribe: listener => slots.subscribe(name, listener),
     })
+    // harness-control#2854: the optional `sessionLinks` service as an observable.
+    // It may mount after the tree and may go away again, so the soft child fiber
+    // is opened even when the first probe already found it.
+    const sessionLinksSource = (ctx) => {
+      let current = null
+      const listeners = new Set()
+      const adopt = (candidate) => {
+        const next = candidate && typeof candidate.hrefFor === 'function' && typeof candidate.openInNewWindow === 'function' ? candidate : null
+        if (next === current) return
+        current = next
+        for (const listener of Array.from(listeners)) listener()
+      }
+      try {
+        adopt(ctx.get('sessionLinks'))
+        ctx.inject(['sessionLinks'], (scope) => {
+          adopt(scope.sessionLinks)
+          scope.effect(() => () => adopt(null))
+        })
+      } catch (error) {
+        console.warn('[dsh-better-workspace] session links probe failed', error)
+      }
+      return {
+        getSnapshot: () => current,
+        subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      }
+    }
     // Never walk disk subtrees when changing a NAME group: those workspaces
     // belong to another physical container even when their labels match.
     const folderMembers = (node) => {
@@ -178,6 +204,6 @@ window.__ModuleLoader__.load({
       }
       return done
     }
-    return { slotRevisionSource, folderMembers, findFolder, folderIdentities, retitle, createRunner, orderPlan, renameSession, subagentCounts }
+    return { slotRevisionSource, sessionLinksSource, folderMembers, findFolder, folderIdentities, retitle, createRunner, orderPlan, renameSession, subagentCounts }
   },
 })
