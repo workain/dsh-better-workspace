@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
     // All dictionaries ship in the package-local chunk client.locales.js.
     // apply() awaits it once (require.async) before registering NS.
     let localeTables = null
-    let operations, serviceFeature, recoveryFeature, batchUI, planFeature, bindingStore
+    let operations, serviceFeature, recoveryFeature, batchUI, planFeature, nestingFeature, bindingStore
 
     /* ============================= helpers ============================ */
 
@@ -721,7 +721,7 @@ window.__ModuleLoader__.load({
       return next
     }
 
-    const countSessionTree = (node) => node.sessions.length + node.groups.reduce((sum, group) => sum + countSessionTree(group), 0)
+    const countSessionTree = (node) => node.sessions.reduce((sum, row) => sum + 1 + (row.ownBelow || 0), 0) + node.groups.reduce((sum, group) => sum + countSessionTree(group), 0)
 
     const collectSessionRows = (node) => {
       const out = node.sessions.slice()
@@ -1362,7 +1362,7 @@ window.__ModuleLoader__.load({
       let seen = 0
       for (const row of rows) {
         if (!row.blank) seen += 1
-        const attention = row.blank || row.running || row.subagents > 0 || row.pinned
+        const attention = row.blank || row.running || row.subagents > 0 || row.pinned || row.kidActive
           || (seen <= SESSION_ATTENTION_WINDOW && (row.pending || row.completed || row.id === currentId))
         if (attention) keep.push(row)
         else idle.push(row)
@@ -1376,7 +1376,7 @@ window.__ModuleLoader__.load({
       if (!rows || !limit || lifted) return { rows: rows || [], hidden: 0 }
       if (countActive !== true) return legacySessionQuota(rows, limit, currentId, extra)
       const protectedSession = row =>
-        row.running || row.subagents > 0 || row.pinned || row.pending || row.completed || row.id === currentId
+        row.running || row.subagents > 0 || row.pinned || row.kidActive || row.pending || row.completed || row.id === currentId
       let fill = Math.max(0, limit + extra - rows.reduce(
         (count, row) => count + (!row.blank && protectedSession(row) ? 1 : 0), 0,
       ))
@@ -1430,7 +1430,7 @@ window.__ModuleLoader__.load({
       // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
       // friendly (no cross-section reference), and the smoke suite asserts the
       // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionChildren: {}, sessionOrder: {}, prefs: { compactChains: true, sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk', sessionTitleSlash: true, workspaceTitleSlash: false, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -1440,6 +1440,9 @@ window.__ModuleLoader__.load({
         setExpanded: (d, key, value) => { if (!d.expanded) d.expanded = {}; d.expanded[key] = value },
         setSessionsExpanded: (d, key, value) => { if (!d.sessionsExpanded) d.sessionsExpanded = {}; d.sessionsExpanded[key] = value },
         setSessionGroupExpanded: (d, key, value) => { if (!d.sessionGroups) d.sessionGroups = {}; d.sessionGroups[key] = value },
+        // Children are collapsed by default (harness-control#2855), so only an
+        // opened parent is remembered.
+        setSessionChildrenOpen: (d, id, value) => { if (!d.sessionChildren) d.sessionChildren = {}; if (value) d.sessionChildren[id] = true; else delete d.sessionChildren[id] },
         setPref: (d, key, value) => { if (!d.prefs) d.prefs = {}; d.prefs[key] = value },
         setStyling: (d, key, value) => { if (!d.styling) d.styling = {}; if (value === null) delete d.styling[key]; else d.styling[key] = value },
         // Browser-local session order (v0.10.2): the fallback channel when the
@@ -2803,7 +2806,12 @@ window.__ModuleLoader__.load({
       return { titleRef, onPointerEnter, onPointerLeave }
     }
 
-    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, links, t }) {
+    // A nested child is no drop target. The event must stop here: the panel
+    // behind the rows reads a drop as "leave the group".
+    const refuseDrop = (event) => event.stopPropagation()
+    const NESTED_DRAG_EVENTS = { onDragOver: refuseDrop, onDrop: refuseDrop }
+
+    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, links, kids, startedBy, elsewhere, t }) {
       const state = sessionStateOf(node)
       const status = state === null ? null : {
         state,
@@ -2952,6 +2960,7 @@ window.__ModuleLoader__.load({
         onPointerLeave: marquee.onPointerLeave,
         onContextMenu: onContextMenu,
         role: 'treeitem',
+        'aria-expanded': kids ? kids.open : undefined,
         'aria-description': node.archived ? archivedTitle || undefined : undefined,
         ...(dragEvents || {}),
         ...menuTriggerProps(onContextMenu),
@@ -2992,6 +3001,24 @@ window.__ModuleLoader__.load({
             onClick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation(); else e.preventDefault() },
           }, title)
           : E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
+        startedBy ? E('span', { className: 'bw-started-by', role: 'img', 'aria-label': startedBy, title: startedBy }, '\u21b3') : null,
+        elsewhere !== null && elsewhere !== undefined
+          ? E('span', { className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
+          : null,
+        kids ? E('button', {
+          type: 'button',
+          className: 'bw-kids',
+          'aria-expanded': kids.open,
+          'aria-label': t('children.count', { n: kids.count }),
+          title: t('children.count', { n: kids.count }),
+          onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
+          onDoubleClick: (e) => e.stopPropagation(),
+        },
+          E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
+          E('span', { className: 'bw-kids-count' }, String(kids.count)),
+          // The children's own rows show their status once they are open.
+          !kids.open && kids.state && typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: kids.state, size: 10 }) : null,
+        ) : null,
         // Indicators belong beside the title and remain when hover actions replace time.
         trailingNode,
         // Official blank rows carry no time, no pin, no actions (a standing
@@ -4382,6 +4409,7 @@ window.__ModuleLoader__.load({
       const expandedMap = useStore ? (useStore(s => s.expanded) || {}) : {}
       const sessionsExpandedMap = useStore ? (useStore(s => s.sessionsExpanded) || {}) : {}
       const sessionGroupsMap = useStore ? (useStore(s => s.sessionGroups) || {}) : {}
+      const sessionChildrenMap = useStore ? (useStore(s => s.sessionChildren) || {}) : {}
       const prefsMap = useStore ? (useStore(s => s.prefs) || {}) : {}
       const stylingMap = useStore ? (useStore(s => s.styling) || {}) : {}
       const sessionOrderMap = useStore ? (useStore(s => s.sessionOrder) || {}) : {}
@@ -4514,6 +4542,9 @@ window.__ModuleLoader__.load({
         () => subagentRunningCounts(list ? list.byId : {}, statusMap),
         [list ? list.byId : null, statusMap],
       )
+      // Who started whom (harness-control#2855); null while no session says so,
+      // and then nothing below takes part.
+      const origins = React.useMemo(() => nestingFeature.originsOf(list ? list.byId : null), [list ? list.byId : null])
 
       /* ------------- auto appearance for new items (v0.24.0) -------------- */
       // One mount-scoped ledger of what has already been accounted for, so an
@@ -5190,6 +5221,45 @@ window.__ModuleLoader__.load({
       // list, its count badge and the "only archived" visibility test.
       const visibleSessionsOf = (workspace) => filterSessionsByAge(sessionsOf(workspace), sessionAgeDays, currentId, searching)
 
+      /* ------------- child sessions (harness-control#2855) ------------- */
+
+      // The forest spans all workspaces, because a child may live in another one
+      // than its parent. Built at most once per render, and only when needed.
+      let forest = null
+      const nestedRowsOf = (scopeId, rows) => {
+        if (!origins) return rows
+        if (!forest) {
+          const scopes = (items || []).map((w) => ({ id: w.workspaceId, flat: effectiveArchivedFilterOf(w) === 'only', rows: visibleSessionsOf(w) }))
+          scopes.push({ id: null, flat: archivedFilter === 'only', rows: filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching) })
+          forest = nestingFeature.nest(scopes, origins, { currentId, stateOf: sessionStateOf, rankOf: pulseRank })
+        }
+        return forest.get(scopeId) || rows
+      }
+      const searchSessionRow = (row) => {
+        const hit = ((row.leaf || row.title) + ' ' + row.title).toLowerCase().includes(normalizedQuery)
+        if (!row.kids) return hit ? row : null
+        // A parent stays as the context of a matching child.
+        const kids = row.kids.map(searchSessionRow).filter(Boolean)
+        return hit || kids.length > 0 ? { ...row, kids } : null
+      }
+      // A match may be a second row, whose own workspace is not this one.
+      if (searching && origins) {
+        const found = new Set(searched.map((entry) => entry.workspace.workspaceId))
+        for (const w of searchCandidates) {
+          if (!found.has(w.workspaceId) && nestedRowsOf(w.workspaceId, []).some(searchSessionRow)) searched.push({ workspace: w })
+        }
+      }
+      const startedByText = (row) => {
+        if (row.startedBy === undefined) return null
+        const parent = list && list.byId ? list.byId[row.startedBy] : undefined
+        const known = parent && !parent.blank && (parent.title || rememberedTitleOf(row.startedBy))
+        return known ? t('children.startedBy', { title: rowTitleOf(row.startedBy, parent, prefsMap.graftTitlePrefix !== false) }) : t('children.startedByOther')
+      }
+      const workspaceNameOf = (scopeId) => {
+        const workspace = (items || []).find((w) => w.workspaceId === scopeId)
+        return workspace ? String(workspace.title || basename(workspace.path)) : t('group.ungrouped')
+      }
+
       /* --------------------- status breathing relay -------------------- */
 
       // Highest-priority status across a whole session subtree (groups + rows).
@@ -5199,10 +5269,12 @@ window.__ModuleLoader__.load({
           const s = nodePulseOf(group)
           if (pulseRank(s) > pulseRank(best)) best = s
         }
-        for (const row of sessionNode.sessions || []) {
+        const visit = (row) => {
           const s = relayStateOf(row)
           if (pulseRank(s) > pulseRank(best)) best = s
+          for (const kid of row.kids || []) if (kid.elsewhere === undefined) visit(kid)
         }
+        for (const row of sessionNode.sessions || []) visit(row)
         return best
       }
       // A COLLAPSED workspace row relays everything it hides — its session
@@ -7128,9 +7200,11 @@ window.__ModuleLoader__.load({
         // total quota. Search and an exhausted reveal both bypass the quota.
         const id = workspace.workspaceId
         const extra = limitLifted[id] ?? 0
-        const limited = limitSessionsForRender(full, sessionLimit, searching || extra === Infinity, currentId, extra, countActive)
+        // The quota counts top-level rows; children come with their parent.
+        const top = nestedRowsOf(id, full)
+        const limited = limitSessionsForRender(top, sessionLimit, searching || extra === Infinity, currentId, extra, countActive)
         const showLess = !searching && extra > 0 && limited.hidden === 0
-          && limitSessionsForRender(full, sessionLimit, false, currentId, 0, countActive).hidden > 0
+          && limitSessionsForRender(top, sessionLimit, false, currentId, 0, countActive).hidden > 0
         const out = renderSessionNode(buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap), id, depth)
         if (limited.hidden > 0 || showLess) {
           out.push(E('button', {
@@ -7160,7 +7234,7 @@ window.__ModuleLoader__.load({
           const hit = searchSessionNode(group)
           if (hit) groups.push(hit)
         }
-        const sessions = node.sessions.filter(s => ((s.leaf || s.title) + ' ' + s.title).toLowerCase().includes(normalizedQuery))
+        const sessions = node.sessions.map(searchSessionRow).filter(Boolean)
         if (groups.length === 0 && sessions.length === 0) return null
         return { path: node.path, name: node.name, groups, sessions }
       }
@@ -7188,8 +7262,27 @@ window.__ModuleLoader__.load({
           }))
           if (open) out.push(...renderSessionNode(group, workspaceId, depth + 1))
         }
-        for (const s of view.sessions) out.push(renderSessionRow(s, depth, workspaceId))
+        for (const s of view.sessions) out.push(...renderSessionBranch(s, depth, workspaceId))
         return out
+      }
+      /**
+       * A row and, while it is open, its children. A child has no drag scope:
+       * its place is its parent's. It ignores its own title group for the same
+       * reason, so it shows the leaf. A second row is picked in the workspace
+       * that owns the session.
+       */
+      const renderSessionBranch = (session, depth, workspaceId) => {
+        const rows = [renderSessionRow(session, depth, workspaceId)]
+        const visitKids = (parent, at) => {
+          if (!parent.kids || !(searching || sessionChildrenMap[parent.id] === true)) return
+          for (const kid of parent.kids) {
+            const leaf = sessionSlash && workspaceId ? splitTitleSegs(kid.title, kid.allowGroups !== false).pop() || kid.title : kid.title
+            rows.push(renderSessionRow({ ...kid, leaf, nested: true }, at, undefined, kid.elsewhere === undefined ? workspaceId : kid.elsewhere))
+            visitKids(kid, at + 1)
+          }
+        }
+        visitKids(session, depth + 1)
+        return rows
       }
 
       /**
@@ -7204,7 +7297,7 @@ window.__ModuleLoader__.load({
       const renderSessionRow = (session, depth, workspaceId, selectScopeId) => {
         const scope = selectScopeId === undefined ? workspaceId : selectScopeId
         return E(SessionRow, {
-          key: 'session:' + session.id,
+          key: 'session:' + session.id + (session.under === undefined ? '' : '@' + session.under),
           node: session,
           depth,
           current: currentId === session.id,
@@ -7212,7 +7305,7 @@ window.__ModuleLoader__.load({
           onOpen: (id) => open(id),
           onContextMenu: (e) => openCtx('session', session, e),
           dropHalf: workspaceId && !session.archived ? sessDropHalf(session.id) : null,
-          dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
+          dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : session.nested ? NESTED_DRAG_EVENTS : undefined,
           custStyle: rowStyleOf('session:' + session.id),
           sessionActions,
           leadingSeats,
@@ -7223,6 +7316,15 @@ window.__ModuleLoader__.load({
           selected: scope != null && isSelected(scope, session.id),
           onSelectToggle: scope == null ? undefined : (id) => toggleSelected(scope, id),
           links: sessionLinks,
+          // Search opens every branch it keeps, so there is nothing to toggle.
+          kids: session.kids && !searching ? {
+            count: session.below,
+            state: session.kidState,
+            open: sessionChildrenMap[session.id] === true,
+            onToggle: (value) => actions.setSessionChildrenOpen(session.id, value),
+          } : null,
+          startedBy: startedByText(session),
+          elsewhere: session.elsewhere === undefined ? null : workspaceNameOf(session.elsewhere),
           t,
         })
       }
@@ -7477,7 +7579,7 @@ window.__ModuleLoader__.load({
           // prefix of a title inside a workspace tree — so there is nothing
           // here to file them into, and they stay out of the batch gesture
           // (renderSessionRow is called without a selection scope).
-          if (open) for (const s of visible) rows.push(renderSessionRow(s, 0))
+          if (open) for (const s of nestedRowsOf(null, visible)) rows.push(...renderSessionBranch(s, 0))
         }
         return rows
       }
@@ -8631,6 +8733,7 @@ window.__ModuleLoader__.load({
       recoveryFeature = await require.async('./client.recovery.js')
       batchUI = await require.async('./client.batch-ui.js')
       planFeature = await require.async('./client.plans.js')
+      nestingFeature = await require.async('./client.nesting.js')
       const boardFeature = await require.async('./client.board.js')
       const workspaceBoardActions = (workspaceId, label, failed) => boardFeature.actions(
         () => ctx.get('workspaceBoard'), workspaceId, label, failed)

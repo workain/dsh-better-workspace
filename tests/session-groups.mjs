@@ -370,5 +370,5 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   assert.match(text, /renderSessionRow\(\{ \.\.\.s, leaf: s\.title \}, 0, undefined, ownerIndex\.get\(s\.id\)\)/)
   // Ungrouped rows have no workspace at all — a session group is a title prefix
   // INSIDE a workspace tree, so there is nothing there to file them into.
-  assert.match(text, /for \(const s of visible\) rows\.push\(renderSessionRow\(s, 0\)\)/)
+  assert.match(text, /for \(const s of nestedRowsOf\(null, visible\)\) rows\.push\(\.\.\.renderSessionBranch\(s, 0\)\)/)
 })
