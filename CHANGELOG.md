@@ -3,6 +3,15 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## Unreleased
+
+- feat (workain/harness-control#2855): a session started by another session is shown under it. The relation comes from the list-row projection `workainSession/origin` (`{ parentSessionId, depth } | null`), which session-messenger sends (workain/dsh-automation-plugins `c3037dd`). Without it the tree is unchanged.
+- Children are collapsed by default. The parent row has a toggle with the number of rows below and, while closed, their strongest status dot. Opened parents are remembered per browser (`sessionChildren` in the view store). The toggle says its status in words, for screen readers and as a tooltip. It is tinted while the open session is inside a closed parent; nothing opens by itself. Nested rows carry `aria-level`.
+- A child in another workspace stays there and gets a second row, with a workspace badge, under its parent. A child whose parent is archived, missing or filtered out is a top-level row with a small mark, "Started by …".
+- Title groups, row limit, search, drag, batch selection, pinned rows, archived-only and flat view: see the tests in `tests/session-children.mjs`, one per rule. A pinned parent keeps its children; a pinned child is a row of its own in the pinned block.
+- The forest is a pure function in the new chunk `src/client.nesting.js`. Circles, self-references and missing parents never hide a session.
+- test: `tests/nesting.mjs`, `tests/session-children.mjs`; the jsdom host of `tests/session-links.mjs` moved to `tests/tree-dom.mjs`.
+
 ## v0.45.0-workain.22 — 2026-12-23
 
 - feat (workain/harness-control#2854): session rows are real links while the optional client service `sessionLinks` (plugin `session-links`, workain/dsh-workain-plugins#26) is present. The title is an `<a href>`, so the browser handles ctrl/cmd/shift/middle click on it; ctrl/cmd/middle click on the rest of the row calls `openInNewWindow`. A plain click still opens the session in place.

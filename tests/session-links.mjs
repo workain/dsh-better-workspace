@@ -6,65 +6,8 @@
 // itself is a fake built to its settled interface.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import React, { act } from 'react'
-import { JSDOM } from 'jsdom'
-import { chunk, source } from './chunks.mjs'
-
-// react-dom looks for a DOM once, while it loads.
-globalThis.window = new JSDOM('').window
-globalThis.document = window.document
-globalThis.navigator ??= window.navigator
-const { createRoot } = await import('react-dom/client')
-
-const HREF = (id) => 'https://dsh.invalid/?session=' + id
-
-const observable = (value) => ({ getSnapshot: () => value, subscribe: () => () => {} })
-const selectorHook = (value) => (selector) => selector(value)
-
-/** Minimal stand-in for dsh-client-store: actions mutate a draft copy. */
-const storeKit = {
-  defineStore: (definition) => ({
-    create: () => {
-      let state = definition.init()
-      const listeners = new Set()
-      const actions = {}
-      for (const [name, action] of Object.entries(definition.actions)) {
-        actions[name] = (...args) => {
-          const draft = structuredClone(state)
-          action(draft, ...args)
-          state = draft
-          for (const listener of [...listeners]) listener()
-        }
-      }
-      return { actions, getSnapshot: () => state, subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) } }
-    },
-  }),
-}
-
-/** The two context verbs the plugin uses, with cordis' soft-inject lifecycle. */
-function createContext(services) {
-  const fibers = []
-  const start = (fiber) => {
-    if (fiber.disposers || !fiber.names.every((name) => services[name] !== undefined)) return
-    fiber.disposers = []
-    fiber.run({ ...services, effect: (setup) => { fiber.disposers.push(setup()) } })
-  }
-  const stop = (fiber) => {
-    const disposers = fiber.disposers || []
-    fiber.disposers = null
-    for (const dispose of disposers.reverse()) dispose()
-  }
-  return {
-    ctx: {
-      ...services,
-      get: (name) => services[name],
-      effect: (setup) => { setup() },
-      inject: (names, run) => { const fiber = { names, run, disposers: null }; fibers.push(fiber); start(fiber) },
-    },
-    mount: (name, value) => { services[name] = value; fibers.forEach(start) },
-    unmount: (name) => { delete services[name]; fibers.filter((fiber) => fiber.names.includes(name)).forEach(stop) },
-  }
-}
+import { act } from 'react'
+import { HREF, mountTree as mount } from './tree-dom.mjs'
 
 const SESSIONS = {
   plain: { id: 'plain', title: 'Plain', displayTitle: 'Plain', updatedAt: 3 },
@@ -74,91 +17,16 @@ const SESSIONS = {
   fresh: { id: 'fresh', title: 'Fresh', displayTitle: 'Fresh', updatedAt: 4, blank: true, retainedBy: { mainView: 1 } },
 }
 
-async function mountTree({ present = true } = {}) {
-  const dom = new JSDOM('<!DOCTYPE html><div id="root"></div>', { url: 'https://dsh.invalid/' })
-  const { window } = dom
-  Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
-  const calls = []
-  const links = {
-    hrefFor: (id) => HREF(id),
-    openInNewWindow: (id) => { calls.push('window:' + id) },
-  }
-
-  const lists = {
-    sessions: { ids: Object.keys(SESSIONS), byId: SESSIONS, phase: 'ready', projectionsBySession: {} },
+const mountTree = async (options) => {
+  const tree = await mount({
+    ...options, sessions: SESSIONS,
     workspaces: {
       items: [{ workspaceId: 'w1', title: 'Work', path: '/fixture/work', sessionIds: Object.keys(SESSIONS) }],
-      phase: 'ready', state: 'idle', archivedSessionIds: ['old'], pinnedSessionIds: [],
+      archivedSessionIds: ['old'],
     },
-  }
-  const seats = new Map()
-  const host = createContext({
-    slots: {
-      getVersion: () => 0, subscribe: () => () => {}, entries: () => [],
-      inject: (name, register) => { register() },
-      register: (options, component) => { seats.set(options.name, { options, component }); return () => {} },
-    },
-    sessions: { list: observable(lists.sessions), refresh: async () => {} },
-    workspaces: { list: observable(lists.workspaces) },
-    uiWorkspace: { openSession: (id) => { calls.push('open:' + id) } },
-    locale: { register: () => () => {}, bind: () => (key) => (key === 'row.archived' ? 'Archived row' : key) },
-    remote: { $mount: async () => () => {} },
-    'remote.betterWorkspaceTitles': { read: async () => ({ ok: true, value: [] }) },
-    ...(present ? { sessionLinks: links } : {}),
   })
-
-  let menu = null
-  const ui = {
-    Menu: (props) => { if (props.open) menu = props; return props.anchor || null },
-    Modal: (props) => (props.open ? React.createElement('section', { 'data-modal': props.title }, props.children) : null),
-    Button: (props) => React.createElement('button', { type: 'button' }, props.children),
-  }
-  const modules = { react: React, '@deepseek-ai/dsh-client-store': storeKit, '@deepseek-ai/dsh-client-ui-primitives': ui }
-  const require = (id) => modules[id] || {}
-  require.async = async (path) => chunk(path.slice('./client.'.length, -'.js'.length), modules)
-  let plugin
-  window.__ModuleLoader__ = { load: ({ factory }) => { plugin = factory(require) } }
-  window.fetch = globalThis.fetch = async () => { throw new Error('no network in this test') }
-  const quiet = console.warn
-  console.warn = () => {}
-  new Function('window', 'document', 'localStorage', source('src/client.js'))(window, window.document, window.localStorage)
-  await plugin.apply(host.ctx)
-
-  const seat = seats.get('sidebar.workspaces')
-  assert.ok(seat, 'the plugin registered its sidebar seat')
-  const props = {
-    ...seat.options.inject(), wide: true, t: (key) => key,
-    useSessions: selectorHook(lists.sessions), useWorkspaces: selectorHook(lists.workspaces),
-    useSessionStatus: selectorHook(new Map()), useDirectoryFlow: selectorHook(false),
-  }
-  const { actions } = props.localStore()
-  actions.setSessionsExpanded('w1', true)
-  actions.setArchivedFilter('show')
-  const root = createRoot(window.document.getElementById('root'))
-  await act(async () => root.render(React.createElement(seat.component, props)))
-
-  const row = (id) => window.document.querySelector(`[data-row-key="session:${id}"]`)
-  const title = (id) => row(id).querySelector('.bw-title')
-  // Dispatches and reports whether the page cancelled the browser's default.
-  const fire = async (target, type, init = {}) => {
-    const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, ...init })
-    // jsdom cannot navigate; observe the verdict first, then stop its attempt.
-    let cancelled
-    window.addEventListener(type, (e) => { cancelled = e.defaultPrevented; e.preventDefault() }, { once: true })
-    // A handler that stopped propagation never reaches window: read it after.
-    await act(async () => { target.dispatchEvent(event) })
-    return cancelled === undefined ? event.defaultPrevented : cancelled
-  }
-  return {
-    window, host, links, calls, row, title, fire,
-    took: () => calls.splice(0),
-    pickMenu: async (id, item) => {
-      await fire(row(id), 'contextmenu')
-      assert.ok(menu, 'the row menu opened')
-      await act(async () => { menu.onSelect(item) })
-    },
-    close: async () => { await act(async () => root.unmount()); window.close(); console.warn = quiet },
-  }
+  await tree.act(() => tree.actions.setArchivedFilter('show'))
+  return tree
 }
 
 const withTree = (options, run) => async () => {

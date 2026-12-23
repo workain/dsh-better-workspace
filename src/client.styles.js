@@ -177,6 +177,12 @@ window.__ModuleLoader__.load({
       // count / relative time) opts out — stroked meta text outshines the title
       // it is supposed to support.
       '.bw-row-count,.bw-row-time{-webkit-text-stroke-width:0}',
+      '.bw-kids{flex:none;display:inline-flex;align-items:center;gap:2px;height:20px;padding:0 4px 0 0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary,#9a9a9a);font:inherit;font-size:12px;cursor:pointer}',
+      '.bw-kids:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15))}',
+      '.bw-kids-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b8def) 18%,transparent);color:var(--dsw-alias-state-business-primary,#5b8def)}',
+      '.bw-kids:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#5b8def));outline-offset:-2px}',
+      '.bw-started-by{flex:none;font-size:12px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
+      '.bw-elsewhere{flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15));color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;line-height:16px}',
       '.bw-row-trailing{flex:none;display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
       '.bw-row-actions{flex:none;display:none;align-items:center;gap:15px}',
       '.bw-row:hover .bw-row-actions,.bw-row.menu-open .bw-row-actions{display:flex}',

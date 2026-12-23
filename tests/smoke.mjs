@@ -1307,7 +1307,7 @@ test('issue round: exports fix, icon pick, ungrouped fold, tri-state, quota (v0.
   assert.match(text, /row\.blank \|\| row\.running \|\| row\.subagents > 0 \|\| row\.pinned/)
   assert.match(text, /const SESSION_ATTENTION_WINDOW = 50/)
   assert.match(text, /row\.pending \|\| row\.completed \|\| row\.id === currentId/)
-  assert.match(text, /limitSessionsForRender\(full, sessionLimit, searching \|\| extra === Infinity, currentId, extra, countActive\)/)
+  assert.match(text, /limitSessionsForRender\(top, sessionLimit, searching \|\| extra === Infinity, currentId, extra, countActive\)/)
   assert.match(text, /t\('sessions\.expand', \{ n: limited\.hidden \}\)/)
 })
 
@@ -1338,6 +1338,7 @@ test('workspace overflow progressively shows five rows, then offers one local re
     const buildSessionTree = sessions => ({ sessions, groups: [] });
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true;
     const renderSessionRow = session => session.title;
+    const nestedRowsOf = (id, rows) => rows;
     const hasDeclared = () => false;
     const E = (tag, props, label) => ({ tag, props, label });
     const t = (key, args) => [key, args?.n];
@@ -3168,6 +3169,8 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const buildSessionTree = sessions => ({ sessions, groups: [] })
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
     const renderSessionRow = node => node.title
+    const nestedRowsOf = (id, rows) => rows
+    ${slice('const searchSessionRow =', '// A match may be a second row')}
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
     const sessionLimit = 5, countActive = false, currentId = undefined, normalizedQuery = 'no match'
     const limitLifted = state.lifted
