@@ -2832,6 +2832,13 @@ window.__ModuleLoader__.load({
       // decorations never share it — and an archived or blank row keeps the
       // cell empty.
       const leading = Array.isArray(leadingSeats) ? leadingSeats : EMPTY_LIST
+      // While the children are hidden, the toggle says in words what its dot and
+      // its tint show: a label replaces the content of a button.
+      const kidsText = !kids ? null : [
+        t('children.count', { n: kids.count }),
+        !kids.open && kids.state ? t({ warning: 'children.waiting', ongoing: 'status.running', done: 'status.completed' }[kids.state]) : null,
+        !kids.open && kids.current ? t('children.current') : null,
+      ].filter(Boolean).join(' · ')
       const markNode = !status && !node.archived && !node.blank && leading.length > 0
         ? leading.map((seat, index) => E(QuietBoundary, { key: 'leading-seat-' + index },
           E(ShippedSeatOccupant, {
@@ -2961,6 +2968,7 @@ window.__ModuleLoader__.load({
         onContextMenu: onContextMenu,
         role: 'treeitem',
         'aria-expanded': kids ? kids.open : undefined,
+        'aria-level': node.level,
         'aria-description': node.archived ? archivedTitle || undefined : undefined,
         ...(dragEvents || {}),
         ...menuTriggerProps(onContextMenu),
@@ -3007,10 +3015,10 @@ window.__ModuleLoader__.load({
           : null,
         kids ? E('button', {
           type: 'button',
-          className: 'bw-kids',
+          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
           'aria-expanded': kids.open,
-          'aria-label': t('children.count', { n: kids.count }),
-          title: t('children.count', { n: kids.count }),
+          'aria-label': kidsText,
+          title: kidsText,
           onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
           onDoubleClick: (e) => e.stopPropagation(),
         },
@@ -5240,7 +5248,10 @@ window.__ModuleLoader__.load({
         if (!row.kids) return hit ? row : null
         // A parent stays as the context of a matching child.
         const kids = row.kids.map(searchSessionRow).filter(Boolean)
-        return hit || kids.length > 0 ? { ...row, kids } : null
+        if (!hit && kids.length === 0) return null
+        // The number on a title group counts what the search shows.
+        const ownBelow = kids.reduce((sum, kid) => sum + (kid.elsewhere === undefined ? 1 + (kid.ownBelow || 0) : 0), 0)
+        return { ...row, kids, ownBelow }
       }
       // A match may be a second row, whose own workspace is not this one.
       if (searching && origins) {
@@ -7269,19 +7280,20 @@ window.__ModuleLoader__.load({
        * A row and, while it is open, its children. A child has no drag scope:
        * its place is its parent's. It ignores its own title group for the same
        * reason, so it shows the leaf. A second row is picked in the workspace
-       * that owns the session.
+       * that owns the session. The rows are siblings in the DOM, so a screen
+       * reader takes every row for level 1; only nested ones say otherwise.
        */
       const renderSessionBranch = (session, depth, workspaceId) => {
         const rows = [renderSessionRow(session, depth, workspaceId)]
-        const visitKids = (parent, at) => {
+        const visitKids = (parent, at, level) => {
           if (!parent.kids || !(searching || sessionChildrenMap[parent.id] === true)) return
           for (const kid of parent.kids) {
             const leaf = sessionSlash && workspaceId ? splitTitleSegs(kid.title, kid.allowGroups !== false).pop() || kid.title : kid.title
-            rows.push(renderSessionRow({ ...kid, leaf, nested: true }, at, undefined, kid.elsewhere === undefined ? workspaceId : kid.elsewhere))
-            visitKids(kid, at + 1)
+            rows.push(renderSessionRow({ ...kid, leaf, nested: true, level }, at, undefined, kid.elsewhere === undefined ? workspaceId : kid.elsewhere))
+            visitKids(kid, at + 1, level + 1)
           }
         }
-        visitKids(session, depth + 1)
+        visitKids(session, depth + 1, 2)
         return rows
       }
 
@@ -7320,6 +7332,7 @@ window.__ModuleLoader__.load({
           kids: session.kids && !searching ? {
             count: session.below,
             state: session.kidState,
+            current: session.kidCurrent,
             open: sessionChildrenMap[session.id] === true,
             onToggle: (value) => actions.setSessionChildrenOpen(session.id, value),
           } : null,

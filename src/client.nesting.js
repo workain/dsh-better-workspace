@@ -49,6 +49,7 @@ window.__ModuleLoader__.load({
      *   ownBelow   the same without second rows, so sessions are counted once
      *   kidState   strongest status below
      *   kidActive  something below runs, waits, is unread or is open
+     *   kidCurrent the open session is below
      *   startedBy  parent id, on a child that is not shown under its parent
      *   elsewhere, under   on a second row: the child's own scope, the parent id
      */
@@ -104,11 +105,13 @@ window.__ModuleLoader__.load({
           node.ownBelow = 0
           node.kidState = null
           node.kidActive = false
+          node.kidCurrent = false
           for (const kid of node.kids) {
             node.below += 1 + (kid.below || 0)
             if (kid.elsewhere === undefined) node.ownBelow += 1 + (kid.ownBelow || 0)
             for (const state of [stateOf(kid), kid.kidState]) if (rankOf(state) > rankOf(node.kidState)) node.kidState = state
             if (kid.kidActive || kid.running || kid.subagents > 0 || kid.pending || kid.completed || kid.id === currentId) node.kidActive = true
+            if (kid.kidCurrent || kid.id === currentId) node.kidCurrent = true
           }
         }
         forest.set(place.scope.id, roots)

@@ -5,8 +5,8 @@
 
 ## Unreleased
 
-- feat (workain/harness-control#2855): a session started by another session is shown under it. The relation comes from the list-row projection `workainSession/origin` (`{ parentSessionId, depth } | null`), which session-messenger will send. Without it the tree is unchanged.
-- Children are collapsed by default. The parent row has a toggle with the number of rows below and, while closed, their strongest status dot. Opened parents are remembered per browser (`sessionChildren` in the view store).
+- feat (workain/harness-control#2855): a session started by another session is shown under it. The relation comes from the list-row projection `workainSession/origin` (`{ parentSessionId, depth } | null`), which session-messenger sends (workain/dsh-automation-plugins `c3037dd`). Without it the tree is unchanged.
+- Children are collapsed by default. The parent row has a toggle with the number of rows below and, while closed, their strongest status dot. Opened parents are remembered per browser (`sessionChildren` in the view store). The toggle says its status in words, for screen readers and as a tooltip. It is tinted while the open session is inside a closed parent; nothing opens by itself. Nested rows carry `aria-level`.
 - A child in another workspace stays there and gets a second row, with a workspace badge, under its parent. A child whose parent is archived, missing or filtered out is a top-level row with a small mark, "Started by …".
 - Title groups, row limit, search, drag, batch selection, pinned rows, archived-only and flat view: see the tests in `tests/session-children.mjs`, one per rule. A pinned parent keeps its children; a pinned child is a row of its own in the pinned block.
 - The forest is a pure function in the new chunk `src/client.nesting.js`. Circles, self-references and missing parents never hide a session.

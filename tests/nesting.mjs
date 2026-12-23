@@ -36,6 +36,30 @@ test('the projection is read from the list row; anything else is no origin', () 
   assert.deepEqual([...originsOf({ a: of({ parentSessionId: 'p', depth: 1 }), b: {} })], [['a', 'p']])
 })
 
+// The value as session-messenger builds it (workain/dsh-automation-plugins
+// c3037dd, packages/dsh-session-messenger/children.js, `originDefinition`):
+//   view: ({ record }) => record?.child ? { parentSessionId, depth } : null
+// checked there by a strict schema, so there are no other fields.
+test('exactly the data session-messenger writes: a child, an ordinary session, a fork, a row that lost its parent', () => {
+  const KEY = 'workainSession/origin'
+  const byId = {
+    a: { id: 'a', projectionValues: { [KEY]: null } },
+    child: { id: 'child', projectionValues: { [KEY]: { parentSessionId: 'a', depth: 1 } } },
+    // Made by an agent without `child`: it has a record, the row says null.
+    ordinary: { id: 'ordinary', projectionValues: { [KEY]: null } },
+    // A fork of the child: the inherited record does not count.
+    fork: { id: 'fork', projectionValues: { [KEY]: null } },
+    // Not in the projection cache (yet): the key is missing, not null.
+    cold: { id: 'cold', projectionValues: {} },
+  }
+  const origins = originsOf(byId)
+  assert.deepEqual([...origins], [['child', 'a']])
+  assert.equal(draw(build([scope('w1', Object.keys(byId).map((id) => row(id)))], Object.fromEntries(origins)).get('w1')), 'a(child) ordinary fork cold')
+  // The repair wrote the row; after a reload the list has the parent.
+  byId.cold.projectionValues = { [KEY]: { parentSessionId: 'a', depth: 1 } }
+  assert.deepEqual([...originsOf(byId)], [['child', 'a'], ['cold', 'a']])
+})
+
 test('children go under their parent, in list order, whatever the input order', () => {
   const edges = { a: 'p', b: 'p', c: 'b' }
   assert.equal(one([row('p'), row('a'), row('b'), row('c'), row('x')], edges), 'p(a b(c)) x')
@@ -115,6 +139,22 @@ test('a collapsed parent knows the number, the strongest status and any activity
   const idle = (currentId) => build([scope('w1', [row('p'), row('b'), row('c')])], { b: 'p', c: 'b' }, { currentId }).get('w1')[0].kidActive
   assert.equal(idle(undefined), false)
   assert.equal(idle('c'), true, 'the open session counts as activity')
+  const busy = (more) => build([scope('w1', [row('p'), row('b'), row('c', more)])], { b: 'p', c: 'b' }).get('w1')[0].kidActive
+  for (const more of [{ running: true }, { subagents: 1 }, { pending: 'question' }, { completed: true }]) assert.equal(busy(more), true, JSON.stringify(more))
+  assert.equal(busy({ subagents: 0 }), false)
+})
+
+test('a parent knows whether the open session is below, on every level', () => {
+  const at = (currentId) => {
+    const [p] = build([scope('w1', [row('p'), row('b'), row('c', { running: true })])], { b: 'p', c: 'b' }, { currentId }).get('w1')
+    return [p.kidCurrent, p.kids[0].kidCurrent]
+  }
+  assert.deepEqual(at('c'), [true, true])
+  assert.deepEqual(at('b'), [true, false])
+  assert.deepEqual(at('p'), [false, false])
+  assert.deepEqual(at(undefined), [false, false])
+  const [p] = build([scope('w1', [row('p')]), scope('w2', [row('a')])], { a: 'p' }, { currentId: 'a' }).get('w1')
+  assert.equal(p.kidCurrent, true, 'a second row is the same session')
 })
 
 test('random damaged data never loses or doubles a session', () => {

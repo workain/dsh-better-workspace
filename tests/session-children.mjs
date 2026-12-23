@@ -1,6 +1,6 @@
 // harness-control#2855: child sessions nested under their parent, in the whole
-// shipped plugin. Fixtures stand in for the projection `workainSession/origin`
-// that session-messenger will send. The forest itself: tests/nesting.mjs.
+// shipped plugin. Fixtures in the shape of the projection `workainSession/origin`
+// that session-messenger sends. The forest itself: tests/nesting.mjs.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { HREF, mountTree } from './tree-dom.mjs'
@@ -57,6 +57,8 @@ const withTree = ({ sessions, spaces, workspaces, ...options }, run) => async ()
   })
   try { await run(tree) } finally { await tree.close() }
 }
+const OPEN = { retainedBy: { mainView: 1 } }
+const groupsOf = (tree) => [...tree.window.document.querySelectorAll('.bw-sgroup-row')].map((el) => el.querySelector('.bw-row-label').textContent + ' ' + el.querySelector('.bw-row-count').textContent)
 const FAMILY = () => [session('p'), session('a', 'p'), session('b', 'p'), session('x')]
 
 /* ------------------------- without the projection ------------------------- */
@@ -68,7 +70,7 @@ test('without the projection the tree is the one it always was', withTree({
   assert.deepEqual(tree.shown(), ['.g/one', 'three', 'two'])
   assert.doesNotMatch(html().replace(/<style>.*?<\/style>/s, ''), /bw-kids|bw-started-by|bw-elsewhere/)
   assert.equal(tree.row('two').hasAttribute('aria-expanded'), false)
-  // An explicit null, what an ordinary session will carry, is the same thing.
+  // An explicit null, what an ordinary session carries, is the same thing.
   const before = html()
   const plain = tree.lists.sessions.getSnapshot()
   await tree.act(() => tree.lists.sessions.set({ ...plain, byId: Object.fromEntries(Object.entries(plain.byId).map(([id, s]) =>
@@ -81,11 +83,23 @@ test('without the projection the tree is the one it always was', withTree({
 test('title groups: a nested child ignores its own group, the place of its parent wins', withTree({
   sessions: [session('g/p'), session('other/deep/a', 'g/p'), session('g/x')],
 }, async (tree) => {
-  const groups = () => [...tree.window.document.querySelectorAll('.bw-sgroup-row')].map((el) => el.querySelector('.bw-row-label').textContent + ' ' + el.querySelector('.bw-row-count').textContent)
-  assert.deepEqual(groups(), ['g 3'], 'no group "other"; the child counts where it is shown')
+  assert.deepEqual(groupsOf(tree), ['g 3'], 'no group "other"; the child counts where it is shown')
   await tree.open('g/p')
   assert.deepEqual(tree.shown(), ['g/p', '.other/deep/a', 'g/x'])
   assert.equal(tree.title('other/deep/a').textContent, 'a')
+}))
+
+test('title groups: a collapsed group shows the status of the children in it, not of second rows', withTree({
+  sessions: [session('g/p'), session('a', 'g/p'), session('far', 'g/p')], spaces: { W: ['g/p', 'a'], V: ['far'] },
+  statuses: new Map([['far', { pendingInteraction: { kind: 'approval' } }]]),
+}, async (tree) => {
+  const group = () => tree.window.document.querySelector('.bw-sgroup-row')
+  const pulse = () => { const dot = group().querySelector('.bw-pulse [data-state]'); return dot && dot.dataset.state }
+  await tree.fire(group(), 'click')
+  assert.deepEqual(tree.shown(), ['far'])
+  assert.equal(pulse(), null, 'the session that waits shows it in its own workspace')
+  await tree.act(() => tree.lists.statuses.set(new Map([['a', { pendingInteraction: { kind: 'approval' } }]])))
+  assert.equal(pulse(), 'warning')
 }))
 
 test('row limit: it counts top-level rows, children come with their parent', withTree({
@@ -104,27 +118,93 @@ test('row limit: it counts top-level rows, children come with their parent', wit
   assert.ok(tree.shown().includes('z'))
 }))
 
+test('row limit: with running sessions counted in, a parent of one is protected like the session itself', withTree({
+  sessions: [session('p'), session('x'), session('z'), session('a', 'z')],
+  statuses: new Map([['a', { running: true }]]),
+}, async (tree) => {
+  await tree.act(() => { tree.actions.setPref('countActiveSessions', true); tree.actions.setPref('sessionLimit', 1) })
+  assert.deepEqual(tree.shown(), ['z'], 'it uses the one place')
+  await tree.act(() => tree.lists.statuses.set(new Map()))
+  assert.deepEqual(tree.shown(), ['p'])
+}))
+
+test('age filter: an old child leaves the forest, an old parent leaves a marked child', withTree({
+  sessions: [
+    session('p', undefined, { updatedAt: Date.now() }), session('new', 'p', { updatedAt: Date.now() }), session('old', 'p'),
+    session('q'), session('kid', 'q', { updatedAt: Date.now() }),
+    session('u', undefined, { updatedAt: Date.now() }), session('oldloose', 'u'), session('loose', 'u', { updatedAt: Date.now() }),
+  ],
+  spaces: { W: ['p', 'new', 'old', 'q', 'kid'] },
+}, async (tree) => {
+  assert.equal(tree.toggle('p').textContent, '2')
+  assert.equal(tree.toggle('u').textContent, '2')
+  await tree.act(() => tree.actions.setPref('sessionAgeDays', 7))
+  assert.equal(tree.toggle('p').textContent, '1')
+  assert.equal(tree.toggle('u').textContent, '1')
+  assert.deepEqual(tree.shown(), ['.p', '.kid', 'u'])
+  assert.equal(tree.mark('kid'), 'children.startedBy q')
+}))
+
 test('collapse: closed by default, with a count and the strongest status dot', withTree({
   sessions: [...FAMILY(), session('c', 'a')],
   statuses: new Map([['b', { running: true }], ['c', { pendingInteraction: { kind: 'approval' } }]]),
 }, async (tree) => {
   assert.deepEqual(tree.shown(), ['p', 'x'])
   assert.equal(tree.toggle('p').textContent, '3')
-  assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 3')
+  assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 3 · children.waiting')
+  assert.equal(tree.toggle('p').title, 'children.count 3 · children.waiting', 'the same words as a tooltip')
   assert.equal(tree.toggle('p').getAttribute('aria-expanded'), 'false')
   assert.equal(tree.row('p').getAttribute('aria-expanded'), 'false')
   assert.equal(tree.dot('p'), 'warning')
   await tree.act(() => tree.lists.statuses.set(new Map([['b', { running: true }]])))
   assert.equal(tree.dot('p'), 'ongoing')
+  assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 3 · status.running')
   await tree.act(() => tree.lists.statuses.set(new Map([['c', { completionUnread: true }]])))
   assert.equal(tree.dot('p'), 'done')
+  assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 3 · status.completed')
   await tree.open('p')
+  assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 3', 'open, the rows say it')
   assert.deepEqual(tree.shown(), ['p', '.a', '.b', 'x'], 'every level opens on its own')
   assert.equal(tree.dot('p'), null, 'the open rows show their own')
   assert.equal(tree.dot('a'), 'done')
   await tree.open('p')
   assert.deepEqual(tree.shown(), ['p', 'x'])
   assert.deepEqual(tree.took(), [], 'the toggle never opens a session')
+}))
+
+test('collapse: running subagents of a child count as running', withTree({
+  sessions: [...FAMILY(), session('y'), session('sub', undefined, { origin: 'subagent', parentId: 'a', running: true })],
+  spaces: { W: ['p', 'a', 'b', 'x', 'y'] },
+}, async (tree) => {
+  assert.equal(tree.dot('p'), 'ongoing')
+  await tree.act(() => tree.actions.setPref('sessionLimit', 1))
+  await tree.set({ items: [work('W', ['x', 'y', 'b', 'p', 'a'])] })
+  assert.deepEqual(tree.shown(), ['p', 'x'], 'and keep the parent on screen')
+}))
+
+test('collapse: a closed parent says that the open session is inside, and does not open by itself', withTree({
+  sessions: [session('p'), session('a', 'p'), session('c', 'a', OPEN), session('x')],
+}, async (tree) => {
+  const marked = () => [...tree.window.document.querySelectorAll('.bw-kids-current')].map((el) => el.closest('[data-row-key]').dataset.rowKey.slice(8))
+  assert.deepEqual(tree.shown(), ['p', 'x'])
+  assert.deepEqual(marked(), ['p'])
+  assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 2 · children.current')
+  assert.equal(tree.row('p').classList.contains('bw-row-current'), false, 'it is not the open session itself')
+  await tree.open('p')
+  assert.deepEqual(marked(), ['a'], 'the closest closed parent on screen')
+  await tree.open('a')
+  assert.deepEqual(marked(), [])
+  assert.equal(tree.row('c').classList.contains('bw-row-current'), true)
+}))
+
+test('screen readers: nested rows say their level, all others have none', withTree({
+  sessions: [...FAMILY(), session('c', 'a'), session('far', 'p')], spaces: { W: ['p', 'a', 'b', 'x', 'c'], V: ['far'] },
+}, async (tree) => {
+  const levels = () => Object.fromEntries([...tree.window.document.querySelectorAll('[aria-level]')].map((el) => [el.dataset.rowKey.slice(8), el.getAttribute('aria-level')]))
+  assert.deepEqual(levels(), {})
+  await tree.open('p')
+  await tree.open('a')
+  assert.deepEqual(levels(), { a: '2', c: '3', b: '2', 'far@p': '2' })
 }))
 
 test('collapse: the choice is remembered per browser', async () => {
@@ -158,6 +238,18 @@ test('search: a matching child shows its parent as context', withTree({
   await tree.search('')
   await tree.search('far')
   assert.deepEqual(tree.shown().sort(), ['.far@boss', 'boss', 'far'], 'also under a parent in another workspace')
+}))
+
+test('search: the number on a title group counts the rows it shows', withTree({
+  sessions: [session('g/boss'), session('needle', 'g/boss'), session('hay', 'g/boss'), session('hay2', 'hay'), session('needle far', 'g/boss')],
+  spaces: { W: ['g/boss', 'needle', 'hay', 'hay2'], V: ['needle far'] },
+}, async (tree) => {
+  assert.deepEqual(groupsOf(tree), ['g 4'])
+  await tree.search('needle')
+  assert.deepEqual(tree.shown().sort(), ['..needle', '..needle far@g/boss', '.g/boss', 'needle far'])
+  assert.deepEqual(groupsOf(tree), ['g 2'], 'without the second row, as always')
+  await tree.search('boss')
+  assert.deepEqual(groupsOf(tree), ['g 1'])
 }))
 
 test('drag: top-level rows only; a parent moves in the stored order alone', withTree({
@@ -203,6 +295,14 @@ test('archived-only view: no nesting', withTree({
   assert.deepEqual(tree.shown(), ['p', 'a'])
   assert.equal(tree.toggle('p'), null)
   assert.equal(tree.mark('a'), null)
+}))
+
+test('archived-only view: no nesting in the Ungrouped block', withTree({
+  sessions: FAMILY(), spaces: { W: [] }, workspaces: { archivedSessionIds: ['p', 'a'] },
+}, async (tree) => {
+  await tree.act(() => tree.actions.setArchivedFilter('only'))
+  assert.deepEqual(tree.shown().sort(), ['a', 'p'])
+  assert.equal(tree.toggle('p'), null)
 }))
 
 test('flat view: no nesting', withTree({ sessions: FAMILY() }, async (tree) => {
