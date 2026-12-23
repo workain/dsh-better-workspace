@@ -2803,7 +2803,7 @@ window.__ModuleLoader__.load({
       return { titleRef, onPointerEnter, onPointerLeave }
     }
 
-    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t }) {
+    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, links, t }) {
       const state = sessionStateOf(node)
       const status = state === null ? null : {
         state,
@@ -2903,6 +2903,13 @@ window.__ModuleLoader__.load({
         : null
       const marquee = useTitleMarquee()
       const title = node.leaf || node.title
+      // Real links (harness-control#2854), only while the optional `sessionLinks`
+      // service is present. A selecting row picks, an archived row explains and
+      // a blank row is a placeholder without an address: all three stay plain.
+      const link = links && !selecting && !node.archived && !node.blank ? links : null
+      // Controls inside the row, the title link included, keep their own
+      // modified clicks; the row only answers for the rest of its surface.
+      const onControl = (e) => e.target.closest('a,button,[role="button"],.bw-row-actions') !== null
       // Official HoverCard (Rows.tsx 693-703): the row is its own anchor; the
       // card yields while the row menu is open. Title copy rides the official
       // copy/copyLabels; a blank row copies nothing (official rule).
@@ -2918,7 +2925,11 @@ window.__ModuleLoader__.load({
         // instead of opening the session: picking rows must never navigate
         // away from the tree the user is assembling (v0.44.0, issue #29).
         'aria-selected': selected ? true : undefined,
-        onClick: () => {
+        onClick: (e) => {
+          if (link && (e.ctrlKey || e.metaKey)) {
+            if (!onControl(e)) link.openInNewWindow(node.id)
+            return
+          }
           if (selecting && typeof onSelectToggle === 'function') { onSelectToggle(node.id); return }
           if (node.archived) {
             // Official semantics (guardedOpen): an archived row is not
@@ -2928,6 +2939,9 @@ window.__ModuleLoader__.load({
           }
           onOpen(node.id)
         },
+        // Cancelling the press keeps the middle button from starting autoscroll.
+        onMouseDown: link ? (e) => { if (e.button === 1 && !onControl(e)) e.preventDefault() } : undefined,
+        onAuxClick: link ? (e) => { if (e.button === 1 && !onControl(e)) link.openInNewWindow(node.id) } : undefined,
         onDoubleClick: node.blank ? undefined : (e) => {
           // Official rename affordance (Rows.tsx title onDoubleClick): the
           // double click never reaches the row's open handler.
@@ -2966,7 +2980,18 @@ window.__ModuleLoader__.load({
               : E(ui.StateDot, { state: status.state }))
             : (markNode || E('span', { className: 'bw-dot' })),
         ),
-        E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
+        link
+          ? E('a', {
+            className: 'bw-row-label bw-title',
+            ref: marquee.titleRef,
+            href: link.hrefFor(node.id),
+            // The ROW is the drag source; the link must not be dragged as a URL.
+            draggable: false,
+            // A modified click is the browser's. A plain one is cancelled here
+            // and bubbles to the row, which opens the session as always.
+            onClick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation(); else e.preventDefault() },
+          }, title)
+          : E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
         // Indicators belong beside the title and remain when hover actions replace time.
         trailingNode,
         // Official blank rows carry no time, no pin, no actions (a standing
@@ -4276,7 +4301,7 @@ window.__ModuleLoader__.load({
         useDirectoryFlow,
         pickDirectory, listDirectory, createDirectory,
         sidebarFlowEntry,
-        shippedBrowserFace, seatEntriesReader, trailingSeatSource,
+        shippedBrowserFace, seatEntriesReader, trailingSeatSource, sessionLinksSource,
         officialT,
         presetFaceOf,
         contextMenuFaceOf, setMenuBridge, bindingStore, refreshCatalog, readTitles, workspaceBoardActions, startSessionInGroup, objectSettingsActions,
@@ -4305,6 +4330,7 @@ window.__ModuleLoader__.load({
       // Lazy plugins can register indicators after this browser first mounts.
       // A ledger revision, not unrelated session activity, drives re-reading them.
       useObservableSnapshot(trailingSeatSource)
+      const sessionLinks = useObservableSnapshot(sessionLinksSource)
       // Explicit per-workspace preset overrides (v0.45.0), read reactively
       // from the plugin-owned store over authenticated POST routes. The host
       // applies the same map when it creates a session; the dialog below is
@@ -7196,6 +7222,7 @@ window.__ModuleLoader__.load({
           selecting: scope != null && selection !== null && selection.workspaceId === scope,
           selected: scope != null && isSelected(scope, session.id),
           onSelectToggle: scope == null ? undefined : (id) => toggleSelected(scope, id),
+          links: sessionLinks,
           t,
         })
       }
@@ -8642,6 +8669,7 @@ window.__ModuleLoader__.load({
         return
       }
       const trailingSeatSource = operations.slotRevisionSource(slots, 'sidebar.session.row.trailing')
+      const sessionLinksSource = operations.sessionLinksSource(ctx)
       const sessions = ctx.get('sessions')
       const workspaces = ctx.get('workspaces')
       const uiWorkspace = ctx.get('uiWorkspace')
@@ -8961,6 +8989,7 @@ window.__ModuleLoader__.load({
 
       const browserInjected = () => ({
         trailingSeatSource,
+        sessionLinksSource,
         // Official 'workspace' dictionary translate (menu copy follows upstream);
         // null when the bind failed — the menu then uses the aligned bw copy.
         officialT,
