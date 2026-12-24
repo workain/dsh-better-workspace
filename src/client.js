@@ -35,7 +35,7 @@ window.__ModuleLoader__.load({
     // All dictionaries ship in the package-local chunk client.locales.js.
     // apply() awaits it once (require.async) before registering NS.
     let localeTables = null
-    let operations, serviceFeature, recoveryFeature, batchUI, planFeature, nestingFeature, bindingStore
+    let operations, serviceFeature, recoveryFeature, batchUI, planFeature, nestingFeature, subtreeFeature, bindingStore
 
     /* ============================= helpers ============================ */
 
@@ -4338,7 +4338,7 @@ window.__ModuleLoader__.load({
         sidebarFlowEntry,
         shippedBrowserFace, seatEntriesReader, trailingSeatSource, sessionLinksSource,
         officialT,
-        presetFaceOf,
+        presetFaceOf, sessionFamily,
         contextMenuFaceOf, setMenuBridge, bindingStore, refreshCatalog, readTitles, workspaceBoardActions, startSessionInGroup, objectSettingsActions,
         t,
       } = props
@@ -4981,6 +4981,8 @@ window.__ModuleLoader__.load({
         try { settleWorkspaceAction() } catch (error) { /* a stale host must not trap the local dialog */ }
       }
       const fail = (text) => { settleWorkspaceRequest(); setDialog(null); setErrorText(String(text || 'unknown error')) }
+      // Archiving and restoring already said on the page what went wrong.
+      const failUnlessShown = (reason) => { if (!(reason && reason.shown)) fail(reason) }
 
       // The shipped browser's <WorkspaceDialogs> is the only consumer of this
       // store. Map its request into the SAME local dialogs the context menu
@@ -5377,10 +5379,10 @@ window.__ModuleLoader__.load({
 
       // Session-action surface (v0.20.0, official mirror): the right-click
       // menu, the hover "..." trigger, and the pin/archive quick buttons all
-      // drive the same calls the official row entries make — pin/unpin and
-      // unarchive go straight to the uiWorkspace service; archive raises the
-      // stop-and-archive confirmation when the Host refuses a running
-      // session (WorkspaceArchiveError, workspace/session-active). Copy rides
+      // drive the same calls the official row entries make — pin/unpin go
+      // straight to the uiWorkspace service; archive and unarchive cover the
+      // child sessions too and ask by themselves (archiveWithChildren in
+      // apply()). Copy rides
       // the official 'workspace' dictionary (auto-rewording), with graceful
       // degradation on hosts that lack a key.
       const officialText = (key, params, fallback) => {
@@ -5441,20 +5443,10 @@ window.__ModuleLoader__.load({
           ? (id, archiving) => {
             if (!archiving) {
               if (!unarchiveAvailable) return
-              Promise.resolve().then(() => unarchiveSession(id)).catch((reason) => { console.warn('session unarchive rejected:', reason) })
+              Promise.resolve().then(() => unarchiveSession(id)).catch(failUnlessShown)
               return
             }
-            Promise.resolve().then(() => archiveSession(id)).catch((reason) => {
-              // Official refusal flow: running work refuses the plain archive
-              // (WorkspaceArchiveError / workspace/session-active) and the
-              // confirmation offers to stop it first. Anything else reports
-              // through the error modal.
-              if (reason && reason.name === 'WorkspaceArchiveError') {
-                setDialog({ kind: 'sess-archive-confirm', sessionId: id })
-                return
-              }
-              fail(reason)
-            })
+            Promise.resolve().then(() => archiveSession(id)).catch(failUnlessShown)
           }
           : undefined,
         openMenu: (node, e) => openCtx('session', node, e),
@@ -7728,6 +7720,7 @@ window.__ModuleLoader__.load({
             icon: icon('IconCopyOutlineRegular', 16),
           }] : []),
           { type: 'separator', id: 'bw-sep' },
+          ...(canStopWithChildren(payload.id) ? [{ id: 'stop-children', label: t('children.stop') }] : []),
           { id: 'service-binding', label: t('service.choose') },
           selectItem,
           ...sessionUngroupItems,
@@ -7746,6 +7739,25 @@ window.__ModuleLoader__.load({
         const leaf = leafOf(title)
         if (leaf !== title) Promise.resolve().then(() => renameByUser(payload.id, leaf)).catch(fail)
       }
+      // The live status first, like the row's own dot.
+      const sessionWorks = (id) => {
+        const status = statusOf(id)
+        const summary = list && list.byId ? list.byId[id] : undefined
+        return !!(status ? status.running || status.pendingInteraction : summary && summary.running)
+      }
+      const canStopWithChildren = (id) => {
+        if (!sessionFamily || !sessionFamily.canStop()) return false
+        const lower = sessionFamily.liveBelow(id)
+        return lower.length > 0 && [id, ...lower].some(sessionWorks)
+      }
+      const sessionNameOf = (id) => {
+        const summary = list && list.byId ? list.byId[id] : undefined
+        return (summary && rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false)) || id
+      }
+      const showLeft = (key, left) => fail(t(key, { names: left.map(({ id, reason }) => sessionNameOf(id) + ' (' + reason + ')').join('; ') }))
+      const stopWithChildren = (id) => {
+        sessionFamily.stop(id).then((result) => { if (result.status === 'left') showLeft('children.stopLeft', result.left) }).catch(fail)
+      }
       const pickSessionAction = (payload, id) => {
         if (id === 'rename') { setDialog({ kind: 'sess-rename', session: payload }); return true }
         if (id === 'fork') { forkSession(payload.id); return true }
@@ -7756,21 +7768,12 @@ window.__ModuleLoader__.load({
           return true
         }
         if (id === 'unarchive' && unarchiveAvailable) {
-          Promise.resolve().then(() => unarchiveSession(payload.id)).catch((reason) => { console.warn('session unarchive rejected:', reason) })
+          Promise.resolve().then(() => unarchiveSession(payload.id)).catch(failUnlessShown)
           return true
         }
+        if (id === 'stop-children') { stopWithChildren(payload.id); return true }
         if (id === 'archive' && typeof archiveSession === 'function') {
-          Promise.resolve().then(() => archiveSession(payload.id)).catch((reason) => {
-            // Official refusal flow: running work refuses the plain archive
-            // (WorkspaceArchiveError / workspace/session-active) and the
-            // confirmation offers to stop it first. Anything else reports
-            // through the error modal.
-            if (reason && reason.name === 'WorkspaceArchiveError') {
-              setDialog({ kind: 'sess-archive-confirm', sessionId: payload.id })
-              return
-            }
-            fail(reason)
-          })
+          Promise.resolve().then(() => archiveSession(payload.id)).catch(failUnlessShown)
           return true
         }
         if (id === 'copy-id' && typeof ui.writeClipboard === 'function') {
@@ -8145,6 +8148,12 @@ window.__ModuleLoader__.load({
           return true
         },
         workspacePreset: (payload) => openWorkspacePresetDialog(payload),
+        sessionWorks,
+        canStopWithChildren,
+        stopWithChildren,
+        showLeft,
+        askArchive: (sessionId, question, answer) => setDialog({ kind: 'sess-archive-confirm', sessionId, question, answer }),
+        hint: (text) => setCopyNotice((prev) => ({ seq: (prev ? prev.seq : 0) + 1, ok: false, text })),
       }
       React.useEffect(() => {
         if (typeof setMenuBridge !== 'function') return undefined
@@ -8223,22 +8232,36 @@ window.__ModuleLoader__.load({
         })
         if (dialog.kind === 'sess-archive-confirm') {
           // Official stop-and-archive confirmation (dsh 0.1.7
-          // SessionArchiveConfirmDialog mirror): the Host refused the plain
-          // archive because this session still runs; confirming asks the
-          // Host to stop that work first. Copy rides the official dictionary.
-          const summary = list && list.byId ? list.byId[dialog.sessionId] : undefined
-          const displayTitle = summary ? rowTitleOf(dialog.sessionId, summary, prefsMap.graftTitlePrefix !== false) : ''
+          // SessionArchiveConfirmDialog mirror) with the child sessions: the
+          // Host refused the plain archive because this session or one below
+          // it still works. The copy for the session's own work rides the
+          // official dictionary.
+          const { own, working, waiting } = dialog.question
+          const settle = (yes) => { setDialog(null); dialog.answer(yes) }
+          const separator = officialText('archive.confirm.listSeparator', undefined, ', ')
+          const nameOf = (item) => item.label || sessionNameOf(item.id)
+          const namesOf = (names) => (names.length > 0 ? ' (' + [...new Set(names)].join(separator) + ')' : '')
+          const ownLine = ({ kind, items: entries }) => {
+            const n = (entries || []).length
+            const params = { n, kind, names: (entries || []).map((item) => item.label || item.id).join(separator) }
+            const family = { subagent: 'subagents', job: 'jobs', schedule: 'schedules' }[kind] || 'other'
+            return officialText(kind === 'turn' ? 'archive.confirm.turn' : 'archive.confirm.' + family + (n === 1 ? '.one' : '.other'), params, kind)
+          }
+          const lines = [
+            ...own.map(ownLine),
+            ...(working.length > 0 ? [t('children.archiveWorking', { n: working.length }) + namesOf(working.map(nameOf))] : []),
+            ...(waiting.length > 0 ? [t('children.archiveWaiting', { n: waiting.length }) + namesOf(waiting.map((item) => item.label).filter(Boolean))] : []),
+          ]
           return E(ConfirmDialog, {
             key: 'sess-archive-confirm',
             title: officialText('archive.confirm.title', undefined, t('menu.archive')),
-            body: officialText('archive.confirm.desc', { title: displayTitle }, ''),
+            body: E(React.Fragment, null,
+              own.length > 0 ? E('div', null, officialText('archive.confirm.desc', { title: sessionNameOf(dialog.sessionId) }, '')) : null,
+              E('ul', { className: 'bw-archive-lines' }, lines.map((line, index) => E('li', { key: index }, line))),
+              working.length > 0 ? E('div', null, t('children.archiveBelow')) : null),
             confirmLabel: officialText('archive.confirm.action', undefined, undefined),
-            onConfirm: () => {
-              Promise.resolve().then(() => archiveSession(dialog.sessionId, { stopActivity: true }))
-                .then(() => setDialog(null))
-                .catch(fail)
-            },
-            onClose: () => setDialog(null),
+            onConfirm: () => settle(true),
+            onClose: () => settle(false),
             t,
           })
         }
@@ -8747,6 +8770,7 @@ window.__ModuleLoader__.load({
       batchUI = await require.async('./client.batch-ui.js')
       planFeature = await require.async('./client.plans.js')
       nestingFeature = await require.async('./client.nesting.js')
+      subtreeFeature = await require.async('./client.subtree.js')
       const boardFeature = await require.async('./client.board.js')
       const workspaceBoardActions = (workspaceId, label, failed) => boardFeature.actions(
         () => ctx.get('workspaceBoard'), workspaceId, label, failed)
@@ -8826,6 +8850,84 @@ window.__ModuleLoader__.load({
       let menuBridge = null
       let menusRegistered = false
       const setMenuBridge = (bridge) => { menuBridge = bridge }
+
+      // Archiving, restoring and stopping with the child sessions
+      // (dsh-automation-plugins#45). Without `remote.session` the menu has no
+      // "stop" and the hint about waiting messages stays away.
+      let sessionRemote = null
+      let archiveHint = null
+      if (typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['remote', 'remote.session'], (fctx) => {
+            fctx.effect(() => {
+              sessionRemote = fctx['remote.session']
+              return () => { sessionRemote = null }
+            }, 'better-workspace: session calls')
+          })
+        } catch (injectError) {
+          console.warn('[dsh-better-workspace] session remote soft inject failed', injectError)
+        }
+      }
+      const readFamily = () => {
+        const { byId } = sessions.list.getSnapshot()
+        const summaryWorks = (id) => !!(byId[id] && byId[id].running)
+        return {
+          origins: nestingFeature.originsOf(byId),
+          archivedIds: workspaces.list.getSnapshot().archivedSessionIds || [],
+          works: menuBridge ? menuBridge.sessionWorks : summaryWorks,
+        }
+      }
+      let sessionFamily, archiveWithChildren, restoreWithChildren
+      const shownError = (message) => Object.assign(new Error(message), { shown: true })
+      const refuseLeft = (key, left) => {
+        const message = left.map(({ id, reason }) => id + ': ' + reason).join('; ')
+        if (!menuBridge) throw new Error(message)
+        menuBridge.showLeft(key, left)
+        throw shownError(message)
+      }
+      const detachFamily = subtreeFeature.attach(uiWorkspace, ({ archive, unarchive }) => {
+        sessionFamily = subtreeFeature.create({ read: readFamily, archive, unarchive, remote: () => sessionRemote })
+        archiveWithChildren = async (sessionId, options) => {
+          // Whoever already asked, or has no sidebar to ask in, gets dsh's own call.
+          if (!menuBridge || (options && options.stopActivity)) return archive(sessionId, options)
+          let result = await sessionFamily.archive(sessionId)
+          while (result.status === 'ask') {
+            const question = result
+            const yes = menuBridge ? await new Promise((answer) => menuBridge.askArchive(sessionId, question, answer)) : false
+            result = await (yes ? sessionFamily.confirm(question) : sessionFamily.cancel(question))
+            if (yes) continue
+            if (result.status === 'left') refuseLeft('children.restoreLeft', result.left)
+            throw shownError('archive cancelled')
+          }
+          if (result.status === 'left') refuseLeft('children.archiveLeft', result.left)
+          if (result.status === 'busy') throw shownError('archive already in progress')
+          if (result.waiting > 0) {
+            // dsh's own notice takes the text and keeps its "undo". Where
+            // nobody asks for it, this sidebar shows it.
+            const hint = archiveHint = { sessionId, text: ctx.locale.bind(NS)('children.waitingHint', { n: result.waiting }) }
+            setTimeout(() => {
+              if (archiveHint !== hint) return
+              archiveHint = null
+              if (menuBridge) menuBridge.hint(hint.text)
+            }, 100)
+          }
+          return undefined
+        }
+        restoreWithChildren = async (sessionId) => {
+          const result = await sessionFamily.restore(sessionId)
+          if (result.status === 'left') refuseLeft('children.restoreLeft', result.left)
+        }
+        return { archiveSession: archiveWithChildren, unarchiveSession: restoreWithChildren }
+      })
+      ctx.effect(() => detachFamily, 'better-workspace: archive with child sessions')
+      if (typeof ctx.on === 'function') {
+        ctx.on('workspace/archive-notice', (sessionId, next) => {
+          if (!archiveHint || archiveHint.sessionId !== sessionId) return next()
+          const { text } = archiveHint
+          archiveHint = null
+          return Promise.resolve({ text, tone: 'success' })
+        })
+      }
 
       // The OFFICIAL browser's own dictionary (NS 'workspace'), bound so the
       // context menu COPY follows upstream wording automatically — the menu
@@ -8975,6 +9077,13 @@ window.__ModuleLoader__.load({
                 id: 'bw-select',
                 label: bridge.label(picked ? 'batch.deselect' : 'batch.select'),
                 run: () => bridge.toggleSelect(target.sessionId),
+              })
+            }
+            if (bridge.canStopWithChildren(target.sessionId)) {
+              actions.push({
+                id: 'bw-stop-children',
+                label: bridge.label('children.stop'),
+                run: () => bridge.stopWithChildren(target.sessionId),
               })
             }
             actions.push({
@@ -9128,6 +9237,7 @@ window.__ModuleLoader__.load({
         // which keeps the local menu) and the live action bridge its contribution
         // reads. The getter is what openCtx probes on every right-click.
         contextMenuFaceOf: () => contextMenus,
+        sessionFamily,
         objectSettingsActions: target => {
           const service = ctx.get('workspaceObjectSettings')
           return service && typeof service.actions === 'function' ? service.actions(target) : []
@@ -9187,12 +9297,10 @@ window.__ModuleLoader__.load({
         insertSessionBefore: typeof workspaces.insertSessionBefore === 'function'
           ? (workspaceId, sessionId, beforeSessionId) => workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
           : undefined,
-        // options rides through for the rc.1 stop-and-archive hop; a service
-        // without that option simply never receives a second argument.
-        archiveSession: (sessionId, options) => uiWorkspace.archiveSession(sessionId, options),
+        archiveSession: (sessionId) => archiveWithChildren(sessionId),
         pinSession: typeof uiWorkspace.pinSession === 'function' ? (sessionId) => uiWorkspace.pinSession(sessionId) : undefined,
         unpinSession: typeof uiWorkspace.unpinSession === 'function' ? (sessionId) => uiWorkspace.unpinSession(sessionId) : undefined,
-        unarchiveSession: typeof uiWorkspace.unarchiveSession === 'function' ? (sessionId) => uiWorkspace.unarchiveSession(sessionId) : undefined,
+        unarchiveSession: typeof uiWorkspace.unarchiveSession === 'function' ? (sessionId) => restoreWithChildren(sessionId) : undefined,
         createWorkspace: (input) => workspaces.create(input),
         // Issue #20: a workspace with no standing blank needs the official
         // blank path, which writes workspace membership and reveals the new
