@@ -3,7 +3,7 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
-## Unreleased
+## v0.45.0-workain.23 — 2026-12-24
 
 - feat (workain/harness-control#2855): a session started by another session is shown under it. The relation comes from the list-row projection `workainSession/origin` (`{ parentSessionId, depth } | null`), which session-messenger sends (workain/dsh-automation-plugins `c3037dd`). Without it the tree is unchanged.
 - Children are collapsed by default. The parent row has a toggle with the number of rows below and, while closed, their strongest status dot. Opened parents are remembered per browser (`sessionChildren` in the view store). The toggle says its status in words, for screen readers and as a tooltip. It is tinted while the open session is inside a closed parent; nothing opens by itself. Nested rows carry `aria-level`.
