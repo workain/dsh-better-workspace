@@ -6,12 +6,12 @@ import assert from 'node:assert/strict'
 import { HREF, mountTree } from './tree-dom.mjs'
 
 let clock = 1000
-const session = (id, parent, more = {}) => ({
+const session = (id, parent, { depth = 1, ...more } = {}) => ({
   id, title: id, displayTitle: id, updatedAt: clock++,
   ...more,
   projectionValues: {
     'betterWorkspace/titleSource': 'user',
-    ...(parent === undefined ? {} : { 'workainSession/origin': parent === null ? null : { parentSessionId: parent, depth: 1 } }),
+    ...(parent === undefined ? {} : { 'workainSession/origin': parent === null ? null : { parentSessionId: parent, depth } }),
   },
 })
 const byId = (...list) => Object.fromEntries(list.map((s) => [s.id, s]))
@@ -406,4 +406,52 @@ test('nested and second rows are the same real links as every row', withTree({
   await tree.fire(tree.toggle('p'), 'dblclick')
   assert.deepEqual(tree.took(), [], 'the toggle opens no window')
   assert.equal(tree.window.document.querySelector('[data-modal]'), null, 'and does not rename')
+}))
+
+/* ------------------------------- two levels ------------------------------- */
+
+// p (a person's) -> c -> g, g2, and x beside them.
+const TWO = () => [session('p'), session('c', 'p'), session('g', 'c', { depth: 2 }), session('g2', 'c', { depth: 2 }), session('x')]
+const asks = (id) => new Map([[id, { pendingInteraction: { kind: 'approval' } }]])
+const count = (tree, id) => tree.toggle(id).querySelector('.bw-kids-count').textContent
+
+test('a grandchild is shown two deep, each level opens by itself', withTree({ sessions: TWO() }, async (tree) => {
+  assert.deepEqual(tree.shown(), ['p', 'x'])
+  await tree.open('p'); assert.deepEqual(tree.shown(), ['p', '.c', 'x'])
+  await tree.open('c'); assert.deepEqual(tree.shown(), ['p', '.c', '..g', '..g2', 'x'])
+  assert.equal(tree.toggle('g'), null)
+  await tree.open('p'); assert.deepEqual(tree.shown(), ['p', 'x'])
+  await tree.open('p'); assert.deepEqual(tree.shown(), ['p', '.c', '..g', '..g2', 'x'], 'the inner level is still open')
+}))
+
+test('count and status of a grandchild on closed parents, in the order of their strength', withTree({ sessions: TWO(), statuses: asks('g') }, async (tree) => {
+  assert.deepEqual([count(tree, 'p'), tree.dot('p')], ['3', 'warning'], 'both levels count')
+  await tree.open('p')
+  assert.deepEqual([tree.dot('p'), count(tree, 'c'), tree.dot('c')], [null, '2', 'warning'], 'only a closed parent has the dot')
+  await tree.open('c'); assert.equal(tree.dot('c'), null)
+  await tree.open('c'); await tree.open('p')
+  await tree.act(() => tree.lists.statuses.set(new Map([['g2', { running: true }]]))); assert.equal(tree.dot('p'), 'ongoing')
+  await tree.act(() => tree.lists.statuses.set(new Map())); assert.equal(tree.dot('p'), null)
+}))
+
+test('rows from the list only, as after a reload or a restart of the Host, and a parent that arrives later', withTree({ sessions: TWO() }, async (tree) => {
+  await tree.open('p'); await tree.open('c')
+  const full = tree.lists.sessions.getSnapshot()
+  // The repair of the stored rows has not reached the grandchild yet: it stands alone, and nests with the next list.
+  const without = { ...full.byId.g, projectionValues: { 'betterWorkspace/titleSource': 'user' } }
+  await tree.act(() => tree.lists.sessions.set({ ...full, byId: { ...full.byId, g: without } }))
+  assert.deepEqual(tree.shown(), ['p', '.c', '..g2', 'g', 'x'])
+  await tree.act(() => tree.lists.sessions.set(full))
+  assert.deepEqual(tree.shown(), ['p', '.c', '..g', '..g2', 'x'])
+}))
+
+test('a new page with the saved view shows the same', async () => {
+  let saved
+  await withTree({ sessions: TWO() }, async (tree) => { await tree.open('p'); await tree.open('c'); saved = structuredClone(tree.view()) })()
+  await withTree({ sessions: TWO(), saved }, async (tree) => { assert.deepEqual(tree.shown(), ['p', '.c', '..g', '..g2', 'x']) })()
+})
+
+test('the open grandchild marks its closed parents', withTree({ sessions: TWO().map((s) => (s.id === 'g' ? { ...s, ...OPEN } : s)) }, async (tree) => {
+  assert.ok(tree.toggle('p').classList.contains('bw-kids-current'))
+  await tree.open('p'); assert.ok(tree.toggle('c').classList.contains('bw-kids-current'))
 }))
