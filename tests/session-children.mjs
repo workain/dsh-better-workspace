@@ -247,6 +247,7 @@ test('collapse: while the dot of the children is shown, what comes up under the 
   const holds = (name, value) => css.some(([at, rules]) => at.includes('.bw-row-end-steady ' + name) && !/:hover/.test(at) && rules === 'display:' + value)
   assert.ok(holds('.bw-row-time', 'inline') && holds('.bw-pin-indicator', 'inline-flex'))
   assert.ok(css.some(([at, rules]) => at === '.bw-row-end-steady>*' && rules === 'grid-area:1/1'))
+  assert.ok(css.some(([at, rules]) => at === '.bw-row-end-steady>.bw-row-rest' && /^display:flex(;|$)/.test(rules)), 'time and pin mark stay side by side')
   const style = (id, name) => tree.window.getComputedStyle(tree.row(id).querySelector(name))
   assert.equal(tree.dot('p'), 'ongoing')
   assert.deepEqual([style('p', '.bw-row-end').display, style('p', '.bw-row-actions').display, style('p', '.bw-row-actions').visibility], ['grid', 'flex', 'hidden'])
