@@ -1337,6 +1337,7 @@ test('workspace overflow progressively shows five rows, then offers one local re
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true;
     const renderSessionRow = session => session.title;
     const nestedRowsOf = (id, rows) => rows;
+    const linesUp = () => false;
     const hasDeclared = () => false;
     const E = (tag, props, label) => ({ tag, props, label });
     const t = (key, args) => [key, args?.n];
@@ -3168,6 +3169,7 @@ test('closing an expanded workspace restores the per-workspace preview for its o
     const sessionGroupOrderMap = {}, sessionGroupOpen = () => true
     const renderSessionRow = node => node.title
     const nestedRowsOf = (id, rows) => rows
+    const linesUp = () => false
     ${slice('const searchSessionRow =', '// A match may be a second row')}
     const hasDeclared = () => false, sessionSlash = false, sessFolders = {}
     const sessionLimit = 5, countActive = false, currentId = undefined, normalizedQuery = 'no match'

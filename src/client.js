@@ -2811,7 +2811,7 @@ window.__ModuleLoader__.load({
     const refuseDrop = (event) => event.stopPropagation()
     const NESTED_DRAG_EVENTS = { onDragOver: refuseDrop, onDrop: refuseDrop }
 
-    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, links, kids, startedBy, elsewhere, t }) {
+    function SessionRow({ node, depth, current, onOpen, onContextMenu, now, dropHalf, dragEvents, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, links, kids, lined, startedBy, elsewhere, t }) {
       const state = sessionStateOf(node)
       const status = state === null ? null : {
         state,
@@ -2832,13 +2832,21 @@ window.__ModuleLoader__.load({
       // decorations never share it — and an archived or blank row keeps the
       // cell empty.
       const leading = Array.isArray(leadingSeats) ? leadingSeats : EMPTY_LIST
-      // While the children are hidden, the toggle says in words what its dot and
+      // While the children are hidden, the arrow says in words what its dot and
       // its tint show: a label replaces the content of a button.
       const kidsText = !kids ? null : [
         t('children.count', { n: kids.count }),
         !kids.open && kids.state ? t({ warning: 'children.waiting', ongoing: 'status.running', done: 'status.completed' }[kids.state]) : null,
         !kids.open && kids.current ? t('children.current') : null,
       ].filter(Boolean).join(' · ')
+      // The arrow's label names the session, so a parent's row would be heard
+      // with its title twice. It is named by its parts instead, title once.
+      const uid = React.useId()
+      const part = (name) => (kids ? uid + name : undefined)
+      const kidsClicks = kids ? {
+        onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
+        onDoubleClick: (e) => e.stopPropagation(),
+      } : null
       const markNode = !status && !node.archived && !node.blank && leading.length > 0
         ? leading.map((seat, index) => E(QuietBoundary, { key: 'leading-seat-' + index },
           E(ShippedSeatOccupant, {
@@ -2856,7 +2864,7 @@ window.__ModuleLoader__.load({
         ? sessionActions.trailingSeat
         : []
       const trailingNode = !node.blank && trailingSeats.length > 0
-        ? E('span', { className: 'bw-row-trailing' }, trailingSeats.map((seat, index) => E(QuietBoundary, {
+        ? E('span', { id: part('more'), className: 'bw-row-trailing' }, trailingSeats.map((seat, index) => E(QuietBoundary, {
           key: 'trailing-seat-' + index,
         }, E(ShippedSeatOccupant, {
           seat,
@@ -2918,20 +2926,30 @@ window.__ModuleLoader__.load({
         : null
       const marquee = useTitleMarquee()
       const title = node.leaf || node.title
+      const kidsDot = kids && !kids.open && kids.state && typeof ui.StateDot === 'function'
+        ? E('span', { className: 'bw-kids-state', 'aria-hidden': true, title: kidsText }, E(ui.StateDot, { state: kids.state, size: 10 }))
+        : null
+      // On a parent, time, pin and buttons sit in two wrappers. While the dot of
+      // its children is shown, the buttons and what they replace share one place
+      // that is always as wide as the wider of them: the dot before it must not
+      // move, or a click on it would hit a button that has just come up.
+      const rowEnd = (time, pin) => (kids
+        ? [E('span', { key: 'end', id: part('end'), className: cls('bw-row-end', kidsDot && 'bw-row-end-steady') }, E('span', { className: 'bw-row-rest' }, time, pin), strip)]
+        : [time, pin, strip])
       // Real links (harness-control#2854), only while the optional `sessionLinks`
       // service is present. A selecting row picks, an archived row explains and
       // a blank row is a placeholder without an address: all three stay plain.
       const link = links && !selecting && !node.archived && !node.blank ? links : null
       // Controls inside the row, the title link included, keep their own
       // modified clicks; the row only answers for the rest of its surface.
-      const onControl = (e) => e.target.closest('a,button,[role="button"],.bw-row-actions') !== null
+      const onControl = (e) => e.target.closest('a,button,[role="button"],.bw-row-actions,.bw-kids') !== null
       // Official HoverCard (Rows.tsx 693-703): the row is its own anchor; the
       // card yields while the row menu is open. Title copy rides the official
       // copy/copyLabels; a blank row copies nothing (official rule).
       const hoverCard = typeof ui.HoverCard === 'function' && sessionActions && typeof sessionActions.hoverBody === 'function'
       let row = E('div', {
         className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
-          node.archived && 'bw-row-archived',
+          node.archived && 'bw-row-archived', lined && !kids && 'bw-lined',
           selecting && 'bw-selecting', selected && 'bw-row-selected',
           dropHalf === 'before' && 'bw-drop-before', dropHalf === 'after' && 'bw-drop-after'),
         'data-row-key': dataRowKey,
@@ -2967,6 +2985,7 @@ window.__ModuleLoader__.load({
         onPointerLeave: marquee.onPointerLeave,
         onContextMenu: onContextMenu,
         role: 'treeitem',
+        'aria-labelledby': kids ? ['status', 'title', 'kids', 'by', 'at', 'more', 'end'].map(part).join(' ') : undefined,
         'aria-expanded': kids ? kids.open : undefined,
         'aria-level': node.level,
         'aria-description': node.archived ? archivedTitle || undefined : undefined,
@@ -2986,7 +3005,7 @@ window.__ModuleLoader__.load({
             onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
-        E('span', { className: 'bw-row-icon', title: status ? status.title : undefined },
+        E('span', { id: part('status'), className: 'bw-row-icon', title: status ? status.title : undefined },
           status && typeof ui.StateDot === 'function'
             ? (state === 'ongoing' && breathing
               // Running breathes blue ON the session row only (never relays);
@@ -2997,8 +3016,30 @@ window.__ModuleLoader__.load({
               : E(ui.StateDot, { state: status.state }))
             : (markNode || E('span', { className: 'bw-dot' })),
         ),
+        // Before the title, so that Tab goes the way the eye does. The arrow is
+        // the one control of the children that takes the keyboard; it is heard
+        // before the title, so its label names the session. The number beside
+        // it answers the mouse too.
+        kids ? E('button', {
+          type: 'button',
+          className: cls('bw-kids-arrow', !kids.open && kids.current && 'bw-kids-arrow-current'),
+          'aria-expanded': kids.open,
+          'aria-label': [title, kidsText].filter(Boolean).join(' · '),
+          title: kidsText,
+          ...kidsClicks,
+        }, E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14)))) : null,
+        kids ? E('span', {
+          id: part('kids'),
+          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
+          // Not heard by itself, but in the name of the row.
+          'aria-hidden': true,
+          'aria-label': kidsText,
+          title: kidsText,
+          ...kidsClicks,
+        }, String(kids.count)) : null,
         link
           ? E('a', {
+            id: part('title'),
             className: 'bw-row-label bw-title',
             ref: marquee.titleRef,
             href: link.hrefFor(node.id),
@@ -3008,32 +3049,23 @@ window.__ModuleLoader__.load({
             // and bubbles to the row, which opens the session as always.
             onClick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation(); else e.preventDefault() },
           }, title)
-          : E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
-        startedBy ? E('span', { className: 'bw-started-by', role: 'img', 'aria-label': startedBy, title: startedBy }, '\u21b3') : null,
+          : E('span', { id: part('title'), className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
+        startedBy ? E('span', { id: part('by'), className: 'bw-started-by', role: 'img', 'aria-label': startedBy, title: startedBy }, '\u21b3') : null,
         elsewhere !== null && elsewhere !== undefined
-          ? E('span', { className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
+          ? E('span', { id: part('at'), className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
           : null,
-        kids ? E('button', {
-          type: 'button',
-          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
-          'aria-expanded': kids.open,
-          'aria-label': kidsText,
-          title: kidsText,
-          onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
-          onDoubleClick: (e) => e.stopPropagation(),
-        },
-          E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-          E('span', { className: 'bw-kids-count' }, String(kids.count)),
-          // The children's own rows show their status once they are open.
-          !kids.open && kids.state && typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: kids.state, size: 10 }) : null,
-        ) : null,
+        // The children's own rows show their status once they are open. It stays
+        // at the right end: beside the number it would move the title each time
+        // a child starts or stops.
+        kidsDot,
         // Indicators belong beside the title and remain when hover actions replace time.
         trailingNode,
         // Official blank rows carry no time, no pin, no actions (a standing
         // "new session" placeholder, not a session).
-        !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
-        !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
-        strip,
+        ...rowEnd(
+          !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
+          !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
+        ),
       )
       if (hoverCard) {
         const copyText = node.blank || title === '' ? undefined : title
@@ -5245,6 +5277,11 @@ window.__ModuleLoader__.load({
         }
         return forest.get(scopeId) || rows
       }
+      // Where one session of a list has children, the titles without arrow and
+      // number line up with those that have them. It asks the whole list, also
+      // what lies behind "show more" or in a closed group, so no title moves
+      // when something is opened or closed. Search shows no arrows.
+      const linesUp = (rows) => !searching && rows.some((row) => row.kids)
       const searchSessionRow = (row) => {
         const hit = ((row.leaf || row.title) + ' ' + row.title).toLowerCase().includes(normalizedQuery)
         if (!row.kids) return hit ? row : null
@@ -7208,7 +7245,7 @@ window.__ModuleLoader__.load({
         const limited = limitSessionsForRender(top, sessionLimit, searching || extra === Infinity, currentId, extra, countActive)
         const showLess = !searching && extra > 0 && limited.hidden === 0
           && limitSessionsForRender(top, sessionLimit, false, currentId, 0, countActive).hidden > 0
-        const out = renderSessionNode(buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap), id, depth)
+        const out = renderSessionNode(buildSessionTree(limited.rows, sessionSlash, sessFolders, id, sessionGroupOrderMap), id, depth, linesUp(top))
         if (limited.hidden > 0 || showLess) {
           out.push(E('button', {
             key: 'lim-' + id,
@@ -7241,7 +7278,7 @@ window.__ModuleLoader__.load({
         if (groups.length === 0 && sessions.length === 0) return null
         return { path: node.path, name: node.name, groups, sessions }
       }
-      const renderSessionNode = (node, workspaceId, depth) => {
+      const renderSessionNode = (node, workspaceId, depth, lined) => {
         const view = searching ? searchSessionNode(node) : node
         if (!view) return []
         const out = []
@@ -7263,9 +7300,9 @@ window.__ModuleLoader__.load({
             custStyle: rowStyleOf('sgroup:' + workspaceId + '|' + group.path),
             t,
           }))
-          if (open) out.push(...renderSessionNode(group, workspaceId, depth + 1))
+          if (open) out.push(...renderSessionNode(group, workspaceId, depth + 1, lined))
         }
-        for (const s of view.sessions) out.push(...renderSessionBranch(s, depth, workspaceId))
+        for (const s of view.sessions) out.push(...renderSessionBranch(s, depth, workspaceId, lined))
         return out
       }
       /**
@@ -7275,13 +7312,13 @@ window.__ModuleLoader__.load({
        * that owns the session. The rows are siblings in the DOM, so a screen
        * reader takes every row for level 1; only nested ones say otherwise.
        */
-      const renderSessionBranch = (session, depth, workspaceId) => {
-        const rows = [renderSessionRow(session, depth, workspaceId)]
+      const renderSessionBranch = (session, depth, workspaceId, lined) => {
+        const rows = [renderSessionRow(session, depth, workspaceId, undefined, lined)]
         const visitKids = (parent, at, level) => {
           if (!parent.kids || !(searching || sessionChildrenMap[parent.id] === true)) return
           for (const kid of parent.kids) {
             const leaf = sessionSlash && workspaceId ? splitTitleSegs(kid.title, kid.allowGroups !== false).pop() || kid.title : kid.title
-            rows.push(renderSessionRow({ ...kid, leaf, nested: true, level }, at, undefined, kid.elsewhere === undefined ? workspaceId : kid.elsewhere))
+            rows.push(renderSessionRow({ ...kid, leaf, nested: true, level }, at, undefined, kid.elsewhere === undefined ? workspaceId : kid.elsewhere, lined))
             visitKids(kid, at + 1, level + 1)
           }
         }
@@ -7298,7 +7335,7 @@ window.__ModuleLoader__.load({
        * this split, picking a row in the flat list would open the batch bar
        * while the row itself showed no mark.
        */
-      const renderSessionRow = (session, depth, workspaceId, selectScopeId) => {
+      const renderSessionRow = (session, depth, workspaceId, selectScopeId, lined = false) => {
         const scope = selectScopeId === undefined ? workspaceId : selectScopeId
         return E(SessionRow, {
           key: 'session:' + session.id + (session.under === undefined ? '' : '@' + session.under),
@@ -7328,6 +7365,7 @@ window.__ModuleLoader__.load({
             open: sessionChildrenMap[session.id] === true,
             onToggle: (value) => actions.setSessionChildrenOpen(session.id, value),
           } : null,
+          lined,
           startedBy: startedByText(session),
           elsewhere: session.elsewhere === undefined ? null : workspaceNameOf(session.elsewhere),
           t,
@@ -7584,7 +7622,10 @@ window.__ModuleLoader__.load({
           // prefix of a title inside a workspace tree — so there is nothing
           // here to file them into, and they stay out of the batch gesture
           // (renderSessionRow is called without a selection scope).
-          if (open) for (const s of nestedRowsOf(null, visible)) rows.push(...renderSessionBranch(s, 0))
+          if (open) {
+            const top = nestedRowsOf(null, visible)
+            for (const s of top) rows.push(...renderSessionBranch(s, 0, undefined, linesUp(top)))
+          }
         }
         return rows
       }

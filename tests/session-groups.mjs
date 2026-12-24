@@ -358,7 +358,7 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   // The drag scope and the selection scope are two different questions: the
   // flat list renders rows with NO workspaceId (they are not reorder sources),
   // yet a pick there must still show its checkbox and answer the click.
-  assert.match(text, /const renderSessionRow = \(session, depth, workspaceId, selectScopeId\) => \{/)
+  assert.match(text, /const renderSessionRow = \(session, depth, workspaceId, selectScopeId, lined = false\) => \{/)
   assert.match(text, /const scope = selectScopeId === undefined \? workspaceId : selectScopeId/)
   assert.match(text, /selecting: scope != null && selection !== null && selection\.workspaceId === scope,/)
   assert.match(text, /selected: scope != null && isSelected\(scope, session\.id\),/)
@@ -370,5 +370,6 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   assert.match(text, /renderSessionRow\(\{ \.\.\.s, leaf: s\.title \}, 0, undefined, ownerIndex\.get\(s\.id\)\)/)
   // Ungrouped rows have no workspace at all — a session group is a title prefix
   // INSIDE a workspace tree, so there is nothing there to file them into.
-  assert.match(text, /for \(const s of nestedRowsOf\(null, visible\)\) rows\.push\(\.\.\.renderSessionBranch\(s, 0\)\)/)
+  assert.match(text, /const top = nestedRowsOf\(null, visible\)/)
+  assert.match(text, /for \(const s of top\) rows\.push\(\.\.\.renderSessionBranch\(s, 0, undefined, linesUp\(top\)\)\)/)
 })
