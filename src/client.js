@@ -2839,6 +2839,10 @@ window.__ModuleLoader__.load({
         !kids.open && kids.state ? t({ warning: 'children.waiting', ongoing: 'status.running', done: 'status.completed' }[kids.state]) : null,
         !kids.open && kids.current ? t('children.current') : null,
       ].filter(Boolean).join(' · ')
+      // The arrow's label names the session, so a parent's row would be heard
+      // with its title twice. It is named by its parts instead, title once.
+      const uid = React.useId()
+      const part = (name) => (kids ? uid + name : undefined)
       const kidsClicks = kids ? {
         onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
         onDoubleClick: (e) => e.stopPropagation(),
@@ -2860,7 +2864,7 @@ window.__ModuleLoader__.load({
         ? sessionActions.trailingSeat
         : []
       const trailingNode = !node.blank && trailingSeats.length > 0
-        ? E('span', { className: 'bw-row-trailing' }, trailingSeats.map((seat, index) => E(QuietBoundary, {
+        ? E('span', { id: part('more'), className: 'bw-row-trailing' }, trailingSeats.map((seat, index) => E(QuietBoundary, {
           key: 'trailing-seat-' + index,
         }, E(ShippedSeatOccupant, {
           seat,
@@ -2922,6 +2926,16 @@ window.__ModuleLoader__.load({
         : null
       const marquee = useTitleMarquee()
       const title = node.leaf || node.title
+      const kidsDot = kids && !kids.open && kids.state && typeof ui.StateDot === 'function'
+        ? E('span', { className: 'bw-kids-state', 'aria-hidden': true, title: kidsText }, E(ui.StateDot, { state: kids.state, size: 10 }))
+        : null
+      // On a parent, time, pin and buttons sit in two wrappers. While the dot of
+      // its children is shown, the buttons and what they replace share one place
+      // that is always as wide as the wider of them: the dot before it must not
+      // move, or a click on it would hit a button that has just come up.
+      const rowEnd = (time, pin) => (kids
+        ? [E('span', { key: 'end', id: part('end'), className: cls('bw-row-end', kidsDot && 'bw-row-end-steady') }, E('span', { className: 'bw-row-rest' }, time, pin), strip)]
+        : [time, pin, strip])
       // Real links (harness-control#2854), only while the optional `sessionLinks`
       // service is present. A selecting row picks, an archived row explains and
       // a blank row is a placeholder without an address: all three stay plain.
@@ -2935,7 +2949,7 @@ window.__ModuleLoader__.load({
       const hoverCard = typeof ui.HoverCard === 'function' && sessionActions && typeof sessionActions.hoverBody === 'function'
       let row = E('div', {
         className: cls('bw-row', 'bw-session-row', 'bw-sessionRow', current && 'bw-row-current',
-          node.archived && 'bw-row-archived', kids ? 'bw-parent' : lined && 'bw-lined',
+          node.archived && 'bw-row-archived', lined && !kids && 'bw-lined',
           selecting && 'bw-selecting', selected && 'bw-row-selected',
           dropHalf === 'before' && 'bw-drop-before', dropHalf === 'after' && 'bw-drop-after'),
         'data-row-key': dataRowKey,
@@ -2971,6 +2985,7 @@ window.__ModuleLoader__.load({
         onPointerLeave: marquee.onPointerLeave,
         onContextMenu: onContextMenu,
         role: 'treeitem',
+        'aria-labelledby': kids ? ['status', 'title', 'kids', 'by', 'at', 'more', 'end'].map(part).join(' ') : undefined,
         'aria-expanded': kids ? kids.open : undefined,
         'aria-level': node.level,
         'aria-description': node.archived ? archivedTitle || undefined : undefined,
@@ -2990,7 +3005,7 @@ window.__ModuleLoader__.load({
             onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
-        E('span', { className: 'bw-row-icon', title: status ? status.title : undefined },
+        E('span', { id: part('status'), className: 'bw-row-icon', title: status ? status.title : undefined },
           status && typeof ui.StateDot === 'function'
             ? (state === 'ongoing' && breathing
               // Running breathes blue ON the session row only (never relays);
@@ -3001,8 +3016,30 @@ window.__ModuleLoader__.load({
               : E(ui.StateDot, { state: status.state }))
             : (markNode || E('span', { className: 'bw-dot' })),
         ),
+        // Before the title, so that Tab goes the way the eye does. The arrow is
+        // the one control of the children that takes the keyboard; it is heard
+        // before the title, so its label names the session. The number beside
+        // it answers the mouse too.
+        kids ? E('button', {
+          type: 'button',
+          className: cls('bw-kids-arrow', !kids.open && kids.current && 'bw-kids-arrow-current'),
+          'aria-expanded': kids.open,
+          'aria-label': [title, kidsText].filter(Boolean).join(' · '),
+          title: kidsText,
+          ...kidsClicks,
+        }, E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14)))) : null,
+        kids ? E('span', {
+          id: part('kids'),
+          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
+          // Not heard by itself, but in the name of the row.
+          'aria-hidden': true,
+          'aria-label': kidsText,
+          title: kidsText,
+          ...kidsClicks,
+        }, String(kids.count)) : null,
         link
           ? E('a', {
+            id: part('title'),
             className: 'bw-row-label bw-title',
             ref: marquee.titleRef,
             href: link.hrefFor(node.id),
@@ -3012,42 +3049,23 @@ window.__ModuleLoader__.load({
             // and bubbles to the row, which opens the session as always.
             onClick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation(); else e.preventDefault() },
           }, title)
-          : E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
-        // Arrow and number are drawn before the title (styles: `order`), but
-        // follow it here, so that a screen reader says the title first. The
-        // arrow is the one control of the children that takes the keyboard and
-        // carries the words; the number beside it answers the mouse too.
-        kids ? E('button', {
-          type: 'button',
-          className: cls('bw-kids-arrow', !kids.open && kids.current && 'bw-kids-arrow-current'),
-          'aria-expanded': kids.open,
-          'aria-label': kidsText,
-          title: kidsText,
-          ...kidsClicks,
-        }, E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14)))) : null,
-        kids ? E('span', {
-          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
-          'aria-hidden': true,
-          title: kidsText,
-          ...kidsClicks,
-        }, String(kids.count)) : null,
-        startedBy ? E('span', { className: 'bw-started-by', role: 'img', 'aria-label': startedBy, title: startedBy }, '\u21b3') : null,
+          : E('span', { id: part('title'), className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
+        startedBy ? E('span', { id: part('by'), className: 'bw-started-by', role: 'img', 'aria-label': startedBy, title: startedBy }, '\u21b3') : null,
         elsewhere !== null && elsewhere !== undefined
-          ? E('span', { className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
+          ? E('span', { id: part('at'), className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
           : null,
         // The children's own rows show their status once they are open. It stays
         // at the right end: beside the number it would move the title each time
         // a child starts or stops.
-        kids && !kids.open && kids.state && typeof ui.StateDot === 'function'
-          ? E('span', { className: 'bw-kids-state', 'aria-hidden': true, title: kidsText }, E(ui.StateDot, { state: kids.state, size: 10 }))
-          : null,
+        kidsDot,
         // Indicators belong beside the title and remain when hover actions replace time.
         trailingNode,
         // Official blank rows carry no time, no pin, no actions (a standing
         // "new session" placeholder, not a session).
-        !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
-        !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
-        strip,
+        ...rowEnd(
+          !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
+          !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
+        ),
       )
       if (hoverCard) {
         const copyText = node.blank || title === '' ? undefined : title
