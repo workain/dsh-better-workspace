@@ -34,9 +34,12 @@ const withTree = ({ sessions, spaces, workspaces, ...options }, run) => async ()
       const base = Math.min(...rows.map(indent))
       return rows.map((el) => '.'.repeat(indent(el) - base) + keyOf(el))
     },
-    toggle: (id) => tree.row(id).querySelector('.bw-kids'),
+    /** The arrow on the left: keyboard and words. */
+    toggle: (id) => tree.row(id).querySelector('.bw-kids-arrow'),
+    /** The number on the right, with the children's dot. */
+    number: (id) => tree.row(id).querySelector('.bw-kids'),
     open: (id) => tree.fire(tree.toggle(id), 'click'),
-    dot: (id) => { const dot = tree.toggle(id).querySelector('[data-state]'); return dot && dot.dataset.state },
+    dot: (id) => { const dot = tree.number(id).querySelector('[data-state]'); return dot && dot.dataset.state },
     mark: (id) => { const mark = tree.row(id).querySelector('.bw-started-by'); return mark && mark.getAttribute('aria-label') },
     badge: (id) => { const badge = tree.row(id).querySelector('.bw-elsewhere'); return badge && badge.textContent },
     set: (change) => tree.act(() => tree.lists.workspaces.set({ ...tree.lists.workspaces.getSnapshot(), ...change })),
@@ -136,11 +139,11 @@ test('age filter: an old child leaves the forest, an old parent leaves a marked 
   ],
   spaces: { W: ['p', 'new', 'old', 'q', 'kid'] },
 }, async (tree) => {
-  assert.equal(tree.toggle('p').textContent, '2')
-  assert.equal(tree.toggle('u').textContent, '2')
+  assert.equal(tree.number('p').textContent, '2')
+  assert.equal(tree.number('u').textContent, '2')
   await tree.act(() => tree.actions.setPref('sessionAgeDays', 7))
-  assert.equal(tree.toggle('p').textContent, '1')
-  assert.equal(tree.toggle('u').textContent, '1')
+  assert.equal(tree.number('p').textContent, '1')
+  assert.equal(tree.number('u').textContent, '1')
   assert.deepEqual(tree.shown(), ['.p', '.kid', 'u'])
   assert.equal(tree.mark('kid'), 'children.startedBy q')
 }))
@@ -150,9 +153,10 @@ test('collapse: closed by default, with a count and the strongest status dot', w
   statuses: new Map([['b', { running: true }], ['c', { pendingInteraction: { kind: 'approval' } }]]),
 }, async (tree) => {
   assert.deepEqual(tree.shown(), ['p', 'x'])
-  assert.equal(tree.toggle('p').textContent, '3')
+  assert.equal(tree.number('p').textContent, '3')
   assert.equal(tree.toggle('p').getAttribute('aria-label'), 'children.count 3 · children.waiting')
   assert.equal(tree.toggle('p').title, 'children.count 3 · children.waiting', 'the same words as a tooltip')
+  assert.equal(tree.number('p').title, tree.toggle('p').title, 'on the number too')
   assert.equal(tree.toggle('p').getAttribute('aria-expanded'), 'false')
   assert.equal(tree.row('p').getAttribute('aria-expanded'), 'false')
   assert.equal(tree.dot('p'), 'warning')
@@ -170,6 +174,45 @@ test('collapse: closed by default, with a count and the strongest status dot', w
   await tree.open('p')
   assert.deepEqual(tree.shown(), ['p', 'x'])
   assert.deepEqual(tree.took(), [], 'the toggle never opens a session')
+}))
+
+test('collapse: the arrow comes first in the row and is the only control for the keyboard; the number does the same for the mouse', withTree({
+  sessions: FAMILY(),
+}, async (tree) => {
+  const row = tree.row('p')
+  assert.ok(row.firstElementChild === tree.toggle('p'))
+  assert.equal(tree.toggle('p').tagName, 'BUTTON', 'Enter and Space are the browser\'s')
+  assert.equal(tree.toggle('p').tabIndex, 0)
+  assert.equal(tree.number('p').getAttribute('aria-hidden'), 'true')
+  assert.equal(tree.number('p').tabIndex, -1)
+  assert.equal(row.querySelectorAll('[aria-expanded]').length, 1)
+  for (const control of [tree.toggle('p'), tree.number('p')]) {
+    await tree.fire(control, 'click'); assert.deepEqual(tree.shown(), ['p', '.a', '.b', 'x'])
+    assert.equal(tree.toggle('p').getAttribute('aria-expanded'), 'true')
+    assert.ok(tree.toggle('p').querySelector('.bw-chevron-open'))
+    await tree.fire(control, 'click'); assert.deepEqual(tree.shown(), ['p', 'x'])
+    assert.ok(!tree.toggle('p').querySelector('.bw-chevron-open'))
+  }
+  assert.ok(!tree.toggle('x') && !tree.number('x'), 'a row without children has neither')
+  // Outside the flow, so that no title and no status dot moves.
+  assert.equal(tree.window.getComputedStyle(tree.toggle('p')).position, 'absolute')
+  // jsdom has no layout. In numbers: a folder's arrow stands 8px after its
+  // indentation, and its sessions are indented 12px more.
+  const css = tree.window.document.querySelector('style').textContent
+  assert.match(css, /\.bw-row\{[^}]*padding-inline-start:calc\(8px \+ var\(--bw-indent,0px\)\)/)
+  assert.match(css, /\.bw-kids-arrow\{[^}]*inset-inline-start:calc\(var\(--bw-indent,0px\) - 4px\)/)
+  assert.match(css, /\(pointer:coarse\)\{\.bw-session-row:not\(\.bw-selecting\)>\.bw-kids-arrow::after/, 'a finger gets more, but never the check box')
+}))
+
+test('collapse: while sessions are being selected, the arrow and the number still only open and close', withTree({
+  sessions: FAMILY(),
+}, async (tree) => {
+  await tree.pickMenu('x', 'select')
+  assert.ok(tree.row('p').querySelector('.bw-select-box'))
+  await tree.fire(tree.toggle('p'), 'click'); assert.deepEqual(tree.shown(), ['p', '.a', '.b', 'x'])
+  await tree.fire(tree.number('p'), 'click'); assert.deepEqual(tree.shown(), ['p', 'x'])
+  assert.equal(tree.row('p').hasAttribute('aria-selected'), false)
+  assert.deepEqual(tree.took(), [])
 }))
 
 test('collapse: running subagents of a child count as running', withTree({
@@ -317,7 +360,7 @@ test('pinned: a parent keeps its children under it in the pinned block, shown on
   sessions: FAMILY(), spaces: { W: ['x', 'a', 'p', 'b'] }, workspaces: { pinnedSessionIds: ['p'] },
 }, async (tree) => {
   assert.deepEqual(tree.shown(), ['p', 'x'], 'collapsed by default, as everywhere')
-  assert.equal(tree.toggle('p').textContent, '2')
+  assert.equal(tree.number('p').textContent, '2')
   await tree.open('p')
   assert.deepEqual(tree.shown(), ['p', '.a', '.b', 'x'])
   await tree.set({ pinnedSessionIds: [] })
@@ -330,7 +373,7 @@ test('pinned: a child is a row of its own with the mark, outside number and dot'
 }, async (tree) => {
   assert.deepEqual(tree.shown(), ['a', 'p', 'x'])
   assert.equal(tree.mark('a'), 'children.startedBy p')
-  assert.equal(tree.toggle('p').textContent, '1')
+  assert.equal(tree.number('p').textContent, '1')
   assert.equal(tree.dot('p'), 'done')
   await tree.open('a')
   assert.deepEqual(tree.shown(), ['a', '.c', 'p', 'x'], 'its own children stay under it')
@@ -339,7 +382,7 @@ test('pinned: a child is a row of its own with the mark, outside number and dot'
   assert.equal(tree.mark('a'), 'children.startedBy p')
   await tree.set({ pinnedSessionIds: [] })
   assert.deepEqual(tree.shown(), ['p', 'x'], 'unpinned, the child is back under its parent')
-  assert.equal(tree.toggle('p').textContent, '3')
+  assert.equal(tree.number('p').textContent, '3')
   assert.equal(tree.dot('p'), 'warning')
 }))
 
@@ -349,7 +392,7 @@ test('pinned: a child in another workspace changes nothing about its second row'
 }, async (tree) => {
   await tree.open('p')
   assert.deepEqual(tree.shown(), ['p', '.far@p', 'x', 'far', 'y'])
-  assert.equal(tree.toggle('p').textContent, '1')
+  assert.equal(tree.number('p').textContent, '1')
   assert.equal(tree.badge('far@p'), 'V')
 }))
 
@@ -401,11 +444,11 @@ test('nested and second rows are the same real links as every row', withTree({
     await tree.fire(tree.row(key), 'auxclick', { button: 1 })
     assert.deepEqual(tree.took(), ['window:' + id, 'window:' + id])
   }
-  await tree.fire(tree.toggle('p'), 'click', { ctrlKey: true })
-  await tree.fire(tree.row('p').querySelector('.bw-kids'), 'auxclick', { button: 1 })
-  await tree.fire(tree.toggle('p'), 'dblclick')
-  assert.deepEqual(tree.took(), [], 'the toggle opens no window')
-  assert.equal(tree.window.document.querySelector('[data-modal]'), null, 'and does not rename')
+  for (const [name, control] of [['arrow', tree.toggle('p')], ['number', tree.number('p')]]) {
+    for (const [type, init] of [['click', {}], ['click', { ctrlKey: true }], ['auxclick', { button: 1 }], ['dblclick', {}]]) await tree.fire(control, type, init)
+    assert.deepEqual(tree.took(), [], 'the ' + name + ' opens no session and no window')
+    assert.ok(!tree.window.document.querySelector('[data-modal]'), 'and does not rename')
+  }
 }))
 
 /* ------------------------------- two levels ------------------------------- */
@@ -413,7 +456,7 @@ test('nested and second rows are the same real links as every row', withTree({
 // p (a person's) -> c -> g, g2, and x beside them.
 const TWO = () => [session('p'), session('c', 'p'), session('g', 'c', { depth: 2 }), session('g2', 'c', { depth: 2 }), session('x')]
 const asks = (id) => new Map([[id, { pendingInteraction: { kind: 'approval' } }]])
-const count = (tree, id) => tree.toggle(id).querySelector('.bw-kids-count').textContent
+const count = (tree, id) => tree.number(id).querySelector('.bw-kids-count').textContent
 
 test('a grandchild is shown two deep, each level opens by itself', withTree({ sessions: TWO() }, async (tree) => {
   assert.deepEqual(tree.shown(), ['p', 'x'])
@@ -452,6 +495,6 @@ test('a new page with the saved view shows the same', async () => {
 })
 
 test('the open grandchild marks its closed parents', withTree({ sessions: TWO().map((s) => (s.id === 'g' ? { ...s, ...OPEN } : s)) }, async (tree) => {
-  assert.ok(tree.toggle('p').classList.contains('bw-kids-current'))
-  await tree.open('p'); assert.ok(tree.toggle('c').classList.contains('bw-kids-current'))
+  assert.ok(tree.toggle('p').classList.contains('bw-kids-arrow-current'))
+  await tree.open('p'); assert.ok(tree.toggle('c').classList.contains('bw-kids-arrow-current'))
 }))

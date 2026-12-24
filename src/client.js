@@ -2832,13 +2832,17 @@ window.__ModuleLoader__.load({
       // decorations never share it — and an archived or blank row keeps the
       // cell empty.
       const leading = Array.isArray(leadingSeats) ? leadingSeats : EMPTY_LIST
-      // While the children are hidden, the toggle says in words what its dot and
+      // While the children are hidden, the arrow says in words what its dot and
       // its tint show: a label replaces the content of a button.
       const kidsText = !kids ? null : [
         t('children.count', { n: kids.count }),
         !kids.open && kids.state ? t({ warning: 'children.waiting', ongoing: 'status.running', done: 'status.completed' }[kids.state]) : null,
         !kids.open && kids.current ? t('children.current') : null,
       ].filter(Boolean).join(' · ')
+      const kidsClicks = kids ? {
+        onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
+        onDoubleClick: (e) => e.stopPropagation(),
+      } : null
       const markNode = !status && !node.archived && !node.blank && leading.length > 0
         ? leading.map((seat, index) => E(QuietBoundary, { key: 'leading-seat-' + index },
           E(ShippedSeatOccupant, {
@@ -2924,7 +2928,7 @@ window.__ModuleLoader__.load({
       const link = links && !selecting && !node.archived && !node.blank ? links : null
       // Controls inside the row, the title link included, keep their own
       // modified clicks; the row only answers for the rest of its surface.
-      const onControl = (e) => e.target.closest('a,button,[role="button"],.bw-row-actions') !== null
+      const onControl = (e) => e.target.closest('a,button,[role="button"],.bw-row-actions,.bw-kids') !== null
       // Official HoverCard (Rows.tsx 693-703): the row is its own anchor; the
       // card yields while the row menu is open. Title copy rides the official
       // copy/copyLabels; a blank row copies nothing (official rule).
@@ -2973,6 +2977,18 @@ window.__ModuleLoader__.load({
         ...(dragEvents || {}),
         ...menuTriggerProps(onContextMenu),
       },
+        // The arrow of a parent stands where the arrow of its folder stands,
+        // outside the row's flow, so no title and no status dot moves for it.
+        // It is the one control of the children that takes the keyboard and
+        // carries the words; the number at the right end answers the mouse.
+        kids ? E('button', {
+          type: 'button',
+          className: cls('bw-kids-arrow', !kids.open && kids.current && 'bw-kids-arrow-current'),
+          'aria-expanded': kids.open,
+          'aria-label': kidsText,
+          title: kidsText,
+          ...kidsClicks,
+        }, E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14)))) : null,
         // Selection slot (v0.44.0, issue #29): a checkmark cell that appears
         // in the leading gap only while a selection is open, so the normal
         // row keeps its official metrics untouched.
@@ -3013,16 +3029,12 @@ window.__ModuleLoader__.load({
         elsewhere !== null && elsewhere !== undefined
           ? E('span', { className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
           : null,
-        kids ? E('button', {
-          type: 'button',
+        kids ? E('span', {
           className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
-          'aria-expanded': kids.open,
-          'aria-label': kidsText,
+          'aria-hidden': true,
           title: kidsText,
-          onClick: (e) => { e.stopPropagation(); kids.onToggle(!kids.open) },
-          onDoubleClick: (e) => e.stopPropagation(),
+          ...kidsClicks,
         },
-          E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
           E('span', { className: 'bw-kids-count' }, String(kids.count)),
           // The children's own rows show their status once they are open.
           !kids.open && kids.state && typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: kids.state, size: 10 }) : null,
