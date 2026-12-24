@@ -43,8 +43,9 @@ test('badge belongs to its row id immediately after the title, independent of qu
   assert.doesNotMatch(badge, /sessionActions\.quick|currentId|currentSession/)
   const title = code.indexOf("className: 'bw-row-label bw-title', ref: marquee.titleRef }, title)")
   assert.ok(title > 0)
-  const row = code.slice(title)
-  assert.ok(row.indexOf('trailingNode,') < row.indexOf("className: 'bw-row-time'"))
+  const row = code.slice(title, code.indexOf("className: 'bw-row-time'", title))
+  assert.ok(row.includes('trailingNode,'), 'the badge stands between the title and the time')
+  assert.equal(code.split('trailingNode,').length, 2, 'and nowhere else')
 })
 
 test('sidebar subscribes to the shared ledger source before rendering its row seats', () => {
