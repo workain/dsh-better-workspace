@@ -194,8 +194,10 @@ window.__ModuleLoader__.load({
       '.bw-kids-arrow-current .bw-chevron,.bw-kids-arrow-current:hover .bw-chevron{color:var(--dsw-alias-state-business-primary,#5b8def)}',
       '.bw-kids-arrow:focus-visible{outline:none}',
       '.bw-kids-arrow:focus-visible .bw-chevron{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#5b8def));outline-offset:-1px}',
-      // A finger also gets the status cell, up to where the title starts.
-      '@media (pointer:coarse){.bw-session-row:not(.bw-selecting)>.bw-kids-arrow::after{inset-inline:-12px -18px}}',
+      // A finger also gets the status cell, up to where the title starts. The arrow
+      // comes later in the row than that cell, so it lies above a running or waiting dot too.
+      // While selecting it keeps away from the check box: a browser gives a tap to the control next to it.
+      '@media (pointer:coarse){.bw-kids-arrow::after{inset-inline:-12px -18px}.bw-selecting>.bw-kids-arrow{pointer-events:none}.bw-selecting>.bw-kids-arrow::after{pointer-events:auto;inset-inline-end:6px}}',
       '.bw-started-by{flex:none;font-size:12px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
       '.bw-elsewhere{flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15));color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;line-height:16px}',
       '.bw-row-trailing{flex:none;display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',

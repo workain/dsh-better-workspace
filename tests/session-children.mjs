@@ -201,7 +201,10 @@ test('collapse: the arrow follows the title in the page and is the only control 
   const css = tree.window.document.querySelector('style').textContent
   assert.match(css, /\.bw-row\{[^}]*padding-inline-start:calc\(8px \+ var\(--bw-indent,0px\)\)/)
   assert.match(css, /\.bw-kids-arrow\{[^}]*inset-inline-start:calc\(var\(--bw-indent,0px\) - 4px\)/)
-  assert.match(css, /\(pointer:coarse\)\{\.bw-session-row:not\(\.bw-selecting\)>\.bw-kids-arrow::after/, 'a finger gets more, but never the check box')
+  assert.match(css, /\(pointer:coarse\)\{\.bw-kids-arrow::after\{inset-inline:-12px -18px\}/, 'a finger also gets the status dot')
+  assert.match(css, /\(pointer:coarse\)\{.*\.bw-selecting>\.bw-kids-arrow\{pointer-events:none\}\.bw-selecting>\.bw-kids-arrow::after\{pointer-events:auto;inset-inline-end:6px\}/, 'but never the check box')
+  // The dot of a running or waiting parent is drawn too. What comes later in the row lies above it.
+  assert.ok(tree.row('p').querySelector('.bw-row-icon').compareDocumentPosition(tree.toggle('p')) & tree.window.Node.DOCUMENT_POSITION_FOLLOWING)
 }))
 
 test('collapse: what comes up when the mouse enters the row takes no place from the number of a parent', withTree({
