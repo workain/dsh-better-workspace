@@ -19,17 +19,6 @@ window.__ModuleLoader__.load({
       return [...found]
     }
 
-    /**
-     * What was archived together with `top`: the sessions below it that stand
-     * directly before it in the Host's archive order.
-     */
-    const together = (origins, archivedIds, top) => {
-      const family = new Set(below(origins, top))
-      const found = []
-      for (let at = archivedIds.indexOf(top) - 1; at >= 0 && family.has(archivedIds[at]); at--) found.push(archivedIds[at])
-      return found
-    }
-
     /** The Host's refusal because something still works: its list, or null for any other failure. */
     const activityOf = (reason) => {
       if (!reason || reason.name !== 'WorkspaceArchiveError') return null
@@ -50,6 +39,26 @@ window.__ModuleLoader__.load({
      */
     const create = ({ read, archive, unarchive, remote, readLimit = READ_LIMIT_MS }) => {
       const busy = new Set()
+
+      /**
+       * What each archive of this page took along: the session -> the ids in the order of the archive, and whether the list of the Host
+       * has shown them as archived. The Host keeps no such record, and its archive order does not say what went together. So this is
+       * known until the page is loaded again.
+       */
+      const runs = new Map()
+      const remember = (run) => {
+        if (run.done.includes(run.top)) runs.set(run.top, new Map(run.done.map((id) => [id, false])))
+        // The list may show them already, and nothing need change in it before somebody restores one.
+        noteArchived()
+      }
+      /** Call after each change of the Host's list. Whatever somebody restored, here or elsewhere, no longer belongs to its archive. */
+      const noteArchived = () => {
+        const archived = new Set(read().archivedIds)
+        for (const [top, ids] of runs) {
+          for (const [id, shown] of ids) if (archived.has(id)) ids.set(id, true); else if (shown) ids.delete(id)
+          if (!ids.has(top)) runs.delete(top)
+        }
+      }
 
       /** How many messages wait in these sessions. What cannot be read in time does not count. */
       const waitingIn = async (ids) => {
@@ -125,7 +134,15 @@ window.__ModuleLoader__.load({
           const lower = below(origins, top).reverse()
           const open = [...[...run.known].filter((id) => !lower.includes(id)), ...lower]
             .filter((id) => !archivedIds.includes(id) && !run.done.includes(id) && !stays.has(id))
-          if (open.length === 0) break
+          if (open.length === 0) {
+            if (stays.has(top) || run.done.includes(top) || archivedIds.includes(top)) break
+            const { activity, reason } = await put(top, run.own)
+            if (activity) return ask(top, activity)
+            if (reason) keep(top, reason)
+            else run.done.push(top)
+            // Once more: a child may have been started meanwhile.
+            continue
+          }
           // Unconfirmed work first: the question comes before anything changed.
           const next = open.find((id) => !run.named.has(id) && works(id)) || open[0]
           const { activity, reason } = await put(next, run.named.has(next))
@@ -133,12 +150,7 @@ window.__ModuleLoader__.load({
           if (reason) keep(next, reason)
           else run.done.push(next)
         }
-        if (!stays.has(top) && !run.done.includes(top) && !read().archivedIds.includes(top)) {
-          const { activity, reason } = await put(top, run.own)
-          if (activity) return ask(top, activity)
-          if (reason) keep(top, reason)
-          else run.done.push(top)
-        }
+        remember(run)
         const left = [...stays].filter(([, reason]) => reason !== null).map(([id, reason]) => ({ id, reason }))
         return left.length > 0 ? { status: 'left', left } : { status: 'done', waiting: run.asked ? 0 : run.waiting }
       }
@@ -176,11 +188,20 @@ window.__ModuleLoader__.load({
         }),
         /** "No" to the question: what this attempt had archived comes back. */
         cancel: ({ run }) => once(run.top, () => each(run.done.splice(0).reverse(), unarchive)),
-        /** Restore a session and what was archived together with it. */
+        /** The question went away without an answer: nothing more happens. @returns what this attempt had archived. */
+        abandon: ({ run }) => { remember(run); return [...run.done] },
+        noteArchived,
+        /**
+         * Restore a session and exactly what its archive took along.
+         * @returns also `archived`: how many sessions below stay archived, because they did not go along or because that is not known.
+         */
         restore: (top) => once(top, async () => {
-          const { origins, archivedIds } = read()
+          const ids = runs.get(top)
           // `top` last, so that repeating restores what an interruption left.
-          return each([...together(origins, archivedIds, top), top], unarchive)
+          const result = await each([...(ids ? [...ids.keys()].filter((id) => id !== top).reverse() : []), top], unarchive)
+          if (ids && result.status === 'done') runs.delete(top)
+          const { origins, archivedIds } = read()
+          return { ...result, archived: below(origins, top).filter((id) => archivedIds.includes(id) && !(ids && ids.has(id))).length }
         }),
         canStop: () => { const face = remote(); return !!face && typeof face.cancel === 'function' },
         /** Stop the turns of a session and of everything below it, like the page's stop. */
@@ -232,6 +253,6 @@ window.__ModuleLoader__.load({
       }
       return () => { for (const step of undo.splice(0)) step() }
     }
-    return { WORKING, WAITING, below, together, create, attach }
+    return { WORKING, WAITING, below, create, attach }
   },
 })

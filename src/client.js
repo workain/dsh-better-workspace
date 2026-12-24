@@ -8165,6 +8165,12 @@ window.__ModuleLoader__.load({
       // TextDialog / ConfirmDialog are module-level components: a per-render
       // inline definition would remount on every parent tick and drop input.
 
+      // The archive waits for the answer. Another dialog, or no sidebar any more, must end that too.
+      React.useEffect(() => {
+        if (!dialog || dialog.kind !== 'sess-archive-confirm') return undefined
+        return () => dialog.answer(null)
+      }, [dialog])
+
       /* ---------------------------- render --------------------------- */
 
       const dialogElement = (() => {
@@ -8237,7 +8243,7 @@ window.__ModuleLoader__.load({
           // it still works. The copy for the session's own work rides the
           // official dictionary.
           const { own, working, waiting } = dialog.question
-          const settle = (yes) => { setDialog(null); dialog.answer(yes) }
+          const settle = (yes) => { dialog.answer(yes); setDialog(null) }
           const separator = officialText('archive.confirm.listSeparator', undefined, ', ')
           const nameOf = (item) => item.label || sessionNameOf(item.id)
           const namesOf = (names) => (names.length > 0 ? ' (' + [...new Set(names)].join(separator) + ')' : '')
@@ -8893,7 +8899,16 @@ window.__ModuleLoader__.load({
           let result = await sessionFamily.archive(sessionId)
           while (result.status === 'ask') {
             const question = result
-            const yes = menuBridge ? await new Promise((answer) => menuBridge.askArchive(sessionId, question, answer)) : false
+            const yes = menuBridge ? await new Promise((answer) => menuBridge.askArchive(sessionId, question, answer)) : null
+            if (yes === null) {
+              // Another dialog took its place, or the sidebar is gone.
+              const archived = sessionFamily.abandon(question)
+              if (archived.length === 0) throw shownError('archive cancelled')
+              const message = ctx.locale.bind(NS)('children.archiveAbandoned', { n: archived.length })
+              if (!menuBridge) throw new Error(message)
+              menuBridge.hint(message)
+              throw shownError(message)
+            }
             result = await (yes ? sessionFamily.confirm(question) : sessionFamily.cancel(question))
             if (yes) continue
             if (result.status === 'left') refuseLeft('children.restoreLeft', result.left)
@@ -8916,10 +8931,12 @@ window.__ModuleLoader__.load({
         restoreWithChildren = async (sessionId) => {
           const result = await sessionFamily.restore(sessionId)
           if (result.status === 'left') refuseLeft('children.restoreLeft', result.left)
+          if (result.archived > 0 && menuBridge) menuBridge.hint(ctx.locale.bind(NS)('children.stillArchived', { n: result.archived }))
         }
         return { archiveSession: archiveWithChildren, unarchiveSession: restoreWithChildren }
       })
       ctx.effect(() => detachFamily, 'better-workspace: archive with child sessions')
+      ctx.effect(() => workspaces.list.subscribe(() => sessionFamily.noteArchived()), 'better-workspace: what was archived together')
       if (typeof ctx.on === 'function') {
         ctx.on('workspace/archive-notice', (sessionId, next) => {
           if (!archiveHint || archiveHint.sessionId !== sessionId) return next()

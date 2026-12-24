@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { chunk } from './chunks.mjs'
 import { mountTree } from './tree-dom.mjs'
 
-const { below, together, attach, create } = chunk('subtree')
+const { below, attach, create } = chunk('subtree')
 let clock = 1000
 const session = (id, parent) => ({
   id, title: 'T-' + id, displayTitle: 'T-' + id, updatedAt: clock++,
@@ -325,29 +325,99 @@ test('a queue that cannot be read, or not in time, does not hold up the archive'
 
 /* -------------------------------- restoring ------------------------------- */
 
-test('together: what stands directly before the session in the order of the archive', () => {
-  const origins = new Map([['c', 'p'], ['g', 'c'], ['d', 'p']])
-  assert.deepEqual([...below(origins, 'p')], ['c', 'd', 'g'])
-  assert.deepEqual([...together(origins, ['d', 'x', 'g', 'c', 'p'], 'p')], ['c', 'g'], 'd was archived before, on its own')
-  assert.deepEqual([...together(origins, ['g', 'c', 'x', 'p'], 'p')], [], 'a stranger in between ends it')
-  assert.deepEqual([...together(origins, ['g', 'c', 'p'], 'c')], ['g'])
-  assert.deepEqual([...together(null, ['x'], 'x')], [])
+test('below: both levels, the nearest first', () => {
+  assert.deepEqual([...below(new Map([['c', 'p'], ['g', 'c'], ['d', 'p']]), 'p')], ['c', 'd', 'g'])
   assert.deepEqual([...below(new Map([['a', 'b'], ['b', 'a']]), 'a')], ['b'], 'a circle ends')
 })
 
-test('restoring brings back what went together, the session last', withFamily({ archived: ['d', 'x', 'g', 'c', 'p'] }, async (tree, host) => {
-  await tree.act(() => tree.actions.setArchivedFilter('show'))
-  await tree.pick('p', 'unarchive')
-  assert.deepEqual(host.log, ['restore c', 'restore g', 'restore p'])
-  assert.deepEqual(host.archived, ['d', 'x'])
+/** What dsh's own menu, and the "undo" of its notice, call. */
+const undo = (tree, host, id) => tree.act(async () => { await host.service.unarchiveSession(id); await later(20) })
+const toast = (tree) => tree.window.document.querySelector('.bw-toast')?.textContent ?? ''
+/** Somebody does this in another browser: the page sees only the new list. */
+const elsewhere = (tree, host, archived) => tree.act(() => { host.archived = archived; host.publish() })
+
+test('"undo" brings back what this archive took along, the session last, and nothing that was archived before', withFamily({}, async (tree, host) => {
+  await tree.act(() => host.shipped('d')); await tree.act(() => host.shipped('p'))
+  assert.deepEqual(host.archived, ['d', 'g', 'c', 'p'], 'nothing in the order tells d from the others')
+  host.log.length = 0; await undo(tree, host, 'p')
+  assert.deepEqual([host.log, host.archived], [['restore c', 'restore g', 'restore p'], ['d']])
+  assert.match(toast(tree), /children\.stillArchived 1/, 'd')
 }))
 
-test('what could not be restored is named, the others come back', withFamily({ archived: ['g', 'c', 'p'], denied: ['g'] }, async (tree, host) => {
+test('after an archive in two steps "undo" brings back the second step, and the page says what stays from the first', withFamily({ denied: ['c'] }, async (tree, host) => {
+  await tree.act(() => host.shipped('p')); assert.deepEqual(host.archived, ['g', 'd'])
+  host.denied = []
+  await tree.act(() => host.shipped('p')); assert.deepEqual(host.archived, ['g', 'd', 'c', 'p'])
+  await undo(tree, host, 'p')
+  assert.deepEqual(host.archived, ['g', 'd'])
+  assert.match(toast(tree), /children\.stillArchived 2/)
+}))
+
+test('the same in another workspace, where the session itself was archived first', withFamily({ work: { c: ['turn'] }, statuses: ['c'], away: ['c', 'g'] }, async (tree, host) => {
+  await tree.pick('p', 'archive'); await tree.answer('primary')
+  assert.deepEqual(host.archived, ['p', 'g', 'd', 'c'])
+  await undo(tree, host, 'p'); assert.deepEqual(host.archived, [])
+}))
+
+test('without a record of the archive only the session comes back, and the page says how many below it did not', withFamily({ archived: ['g', 'd', 'c', 'p'] }, async (tree, host) => {
   await tree.act(() => tree.actions.setArchivedFilter('show'))
   await tree.pick('p', 'unarchive')
+  assert.deepEqual([host.log, host.archived], [['restore p'], ['g', 'd', 'c']])
+  assert.match(toast(tree), /children\.stillArchived 3/)
+}))
+
+test('no word about children where none is archived', withFamily({ archived: ['x', 'p'] }, async (tree, host) => {
+  await undo(tree, host, 'p'); assert.deepEqual(host.archived, ['x']); assert.equal(toast(tree), '')
+}))
+
+test('what somebody restored meanwhile no longer belongs to that archive', withFamily({}, async (tree, host) => {
+  const all = ['g', 'd', 'c', 'p']
+  await tree.act(() => host.shipped('p')); assert.deepEqual(host.archived, all)
+  // One child came back and was archived again on its own.
+  await elsewhere(tree, host, ['g', 'c', 'p']); await elsewhere(tree, host, ['g', 'c', 'p', 'd'])
+  await undo(tree, host, 'p'); assert.deepEqual(host.archived, ['d'])
+  await undo(tree, host, 'd'); await tree.act(() => host.shipped('p')); assert.deepEqual(host.archived, all)
+  // The session itself did. Its second archive took nothing along.
+  await elsewhere(tree, host, ['g', 'd', 'c']); await elsewhere(tree, host, all)
+  await undo(tree, host, 'p'); assert.deepEqual(host.archived, ['g', 'd', 'c'])
+}))
+
+test('a list of the Host that comes late does not end the record', withFamily({}, async (tree, host) => {
+  const { publish } = host; host.publish = () => {}
+  await tree.act(() => host.shipped('p')); await tree.act(() => { tree.lists.workspaces.set({ ...tree.lists.workspaces.getSnapshot() }) })
+  host.publish = publish; await tree.act(() => host.publish())
+  await undo(tree, host, 'p'); assert.deepEqual(host.archived, [])
+}))
+
+test('what could not be restored is named, the others come back, and once more restores the rest', withFamily({}, async (tree, host) => {
+  await tree.act(() => host.shipped('p')); host.denied = ['g']
+  await tree.act(async () => { await host.service.unarchiveSession('p').catch(() => {}); await later(20) })
   assert.deepEqual(host.archived, ['g'])
   assert.match(tree.modal().textContent, /children\.restoreLeft T-g \(denied\)/)
 }))
+
+/* ---------------------------- while it runs ------------------------------- */
+
+for (const [what, away] of [['another dialog takes its place', (tree) => tree.pickMenu('x', 'rename')], ['the sidebar closes', (tree) => tree.close()]]) {
+  test(`the question goes away because ${what}: the call ends and says what is archived already`, withFamily({ work: { c: ['job'] } }, async (tree, host) => {
+    let ended
+    await tree.act(async () => { host.service.archiveSession('p').catch((reason) => { ended = reason }); await later(80) })
+    assert.deepEqual(host.archived, ['g', 'd']); assert.ok(tree.modal())
+    await away(tree); await later(20)
+    assert.match(ended.message, /children\.archiveAbandoned 2/)
+    assert.deepEqual(host.archived, ['g', 'd'], 'nothing more happens')
+    if (what.startsWith('another')) { assert.match(toast(tree), /children\.archiveAbandoned 2/); assert.ok(tree.modal(), 'the other dialog is still there') }
+  }))
+}
+
+test('a child that is started while the archive runs goes along', async () => {
+  const host = createHost({ family: FAMILY() }), origins = new Map([['c', 'p'], ['g', 'c'], ['d', 'p']])
+  const flow = create({ read: () => ({ origins, archivedIds: host.archived, works: () => false }), unarchive: host.unarchive, remote: () => null,
+    archive: async (id, options) => { await host.archive(id, options); if (id === 'p') origins.set('late', 'c') } })
+  assert.equal((await flow.archive('p')).status, 'done')
+  assert.deepEqual(host.archived, ['g', 'd', 'c', 'p', 'late'])
+  await flow.restore('p'); assert.deepEqual(host.archived, [])
+})
 
 /* -------------------------------- stopping -------------------------------- */
 
