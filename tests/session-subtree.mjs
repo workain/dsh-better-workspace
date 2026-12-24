@@ -423,6 +423,35 @@ test('a child that is started while the archive runs goes along', async () => {
   await flow.restore('p'); assert.deepEqual(host.archived, [])
 })
 
+test('the list still shows as archived what has just come back: it is not counted as left behind', async () => {
+  const host = createHost({ family: FAMILY() }), origins = new Map([['c', 'p'], ['g', 'c'], ['d', 'p']])
+  let seen = []
+  const flow = create({ read: () => ({ origins, archivedIds: seen, works: () => false }), archive: host.archive, unarchive: host.unarchive, remote: () => null })
+  // d was archived on its own before, so it stays.
+  await host.archive('d'); seen = ['d']
+  await flow.archive('p'); seen = [...host.archived]; flow.noteArchived()
+  const { status, archived } = await flow.restore('p')
+  assert.deepEqual([status, archived], ['done', 1]); assert.deepEqual(host.archived, ['d'])
+})
+
+test('the question goes away when the session itself is archived already: restoring it still brings back what went along', async () => {
+  // c starts to work while the archive runs, and this Host does not name work below a session.
+  const host = createHost({ family: FAMILY(), silent: true, before: (what, id) => { if (what === 'archive' && id === 'g') host.work.c = ['job'] } }), origins = new Map([['c', 'p'], ['g', 'c'], ['d', 'p']])
+  const flow = create({ read: () => ({ origins, archivedIds: host.archived, works: () => false }), archive: host.archive, unarchive: host.unarchive, remote: () => null })
+  const question = await flow.archive('p'); assert.equal(question.status, 'ask'); assert.deepEqual(host.archived, ['g', 'd', 'p'])
+  assert.deepEqual([...flow.abandon(question)], ['g', 'd', 'p'])
+  const { status, archived } = await flow.restore('p')
+  assert.deepEqual([status, archived], ['done', 0]); assert.deepEqual(host.archived, [])
+})
+
+test('the question goes away before anything is archived: cancelled, and no word about 0 archived sessions', withFamily({ work: { c: ['turn'] }, statuses: ['c'] }, async (tree, host) => {
+  let ended
+  await tree.act(async () => { host.service.archiveSession('p').catch((reason) => { ended = reason }); await later(80) })
+  assert.ok(tree.modal()); assert.deepEqual(host.archived, [])
+  await tree.pickMenu('x', 'rename'); await later(20)
+  assert.equal(ended.message, 'archive cancelled'); assert.ok(!/archiveAbandoned/.test(toast(tree) || '')); assert.deepEqual(host.archived, [])
+}))
+
 /* -------------------------------- stopping -------------------------------- */
 
 test('"stop with child sessions" stops what works, from the top down, and nothing else', withFamily({ statuses: ['p', 'g'] }, async (tree, host) => {
