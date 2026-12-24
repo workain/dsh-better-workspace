@@ -34,12 +34,14 @@ const withTree = ({ sessions, spaces, workspaces, ...options }, run) => async ()
       const base = Math.min(...rows.map(indent))
       return rows.map((el) => '.'.repeat(indent(el) - base) + keyOf(el))
     },
-    /** The arrow on the left: keyboard and words. */
+    /** The arrow before the title: keyboard and words. */
     toggle: (id) => tree.row(id).querySelector('.bw-kids-arrow'),
-    /** The number on the right, with the children's dot. */
+    /** The number beside it, for the mouse. */
     number: (id) => tree.row(id).querySelector('.bw-kids'),
     open: (id) => tree.fire(tree.toggle(id), 'click'),
-    dot: (id) => { const dot = tree.number(id).querySelector('[data-state]'); return dot && dot.dataset.state },
+    dot: (id) => { const dot = tree.row(id).querySelector('.bw-kids-state [data-state]'); return dot && dot.dataset.state },
+    /** Rows whose title makes room for the arrows and numbers of others. */
+    lined: () => [...doc.querySelectorAll('.bw-lined')].map(keyOf),
     mark: (id) => { const mark = tree.row(id).querySelector('.bw-started-by'); return mark && mark.getAttribute('aria-label') },
     badge: (id) => { const badge = tree.row(id).querySelector('.bw-elsewhere'); return badge && badge.textContent },
     set: (change) => tree.act(() => tree.lists.workspaces.set({ ...tree.lists.workspaces.getSnapshot(), ...change })),
@@ -71,7 +73,7 @@ test('without the projection the tree is the one it always was', withTree({
 }, async (tree) => {
   const html = () => tree.window.document.getElementById('root').innerHTML
   assert.deepEqual(tree.shown(), ['.g/one', 'three', 'two'])
-  assert.doesNotMatch(html().replace(/<style>.*?<\/style>/s, ''), /bw-kids|bw-started-by|bw-elsewhere/)
+  assert.doesNotMatch(html().replace(/<style>.*?<\/style>/s, ''), /bw-kids|bw-parent|bw-lined|bw-started-by|bw-elsewhere/)
   assert.equal(tree.row('two').hasAttribute('aria-expanded'), false)
   // An explicit null, what an ordinary session carries, is the same thing.
   const before = html()
@@ -194,45 +196,60 @@ test('collapse: the arrow follows the title in the page and is the only control 
     assert.ok(!tree.toggle('p').querySelector('.bw-chevron-open'))
   }
   assert.ok(!tree.toggle('x') && !tree.number('x'), 'a row without children has neither')
-  // Outside the flow, so that no title and no status dot moves.
-  assert.equal(tree.window.getComputedStyle(tree.toggle('p')).position, 'absolute')
-  // jsdom has no layout. In numbers: a folder's arrow stands 8px after its
-  // indentation, and its sessions are indented 12px more.
-  const css = tree.window.document.querySelector('style').textContent
-  assert.match(css, /\.bw-row\{[^}]*padding-inline-start:calc\(8px \+ var\(--bw-indent,0px\)\)/)
-  assert.match(css, /\.bw-kids-arrow\{[^}]*inset-inline-start:calc\(var\(--bw-indent,0px\) - 4px\)/)
-  assert.match(css, /\(pointer:coarse\)\{\.bw-kids-arrow::after\{inset-inline:-12px -18px\}/, 'a finger also gets the status dot')
-  assert.match(css, /\(pointer:coarse\)\{.*\.bw-selecting>\.bw-kids-arrow\{pointer-events:none\}\.bw-selecting>\.bw-kids-arrow::after\{pointer-events:auto;inset-inline-end:6px\}/, 'but never the check box')
-  // The dot of a running or waiting parent is drawn too. What comes later in the row lies above it.
+}))
+
+test('collapse: status dot, arrow, number and title are drawn in this order, and titles line up', withTree({
+  sessions: FAMILY(), statuses: new Map([['p', { running: true }], ['a', { running: true }]]),
+}, async (tree) => {
+  const style = (el, name) => tree.window.getComputedStyle(el).getPropertyValue(name)
+  const drawn = () => [...tree.row('p').children].map((el, at) => [Number(style(el, 'order')) || 0, at, el.className.split(' ').find((name) => name !== 'bw-row-label')]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, , name]) => name)
+  assert.deepEqual(drawn().slice(0, 4), ['bw-row-icon', 'bw-kids-arrow', 'bw-kids', 'bw-title'])
+  assert.ok(drawn().indexOf('bw-kids-state') > drawn().indexOf('bw-title'), 'the dot of the children cannot move the title')
+  assert.ok(drawn().indexOf('bw-kids-state') < drawn().indexOf('bw-row-time'))
+  await tree.pickMenu('x', 'select'); assert.deepEqual(drawn().slice(0, 3), ['bw-select-box', 'bw-row-icon', 'bw-kids-arrow'])
+  // jsdom has no layout, so in numbers: what arrow and number add before the title is what the other rows get as a margin.
+  const css = [...tree.window.document.querySelector('style').textContent.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, at, rules]) => [at.trim(), rules])
+  const px = (at, name) => (new RegExp('(?:^|;)' + name + ':([^;]+)').exec(css.find(([own, rules]) => own === at && rules.includes(name + ':'))[1])[1]).split(' ').reduce((sum, value) => sum + parseFloat(value), 0)
+  const gap = px('.bw-row', 'gap')
+  assert.equal(px('.bw-kids-arrow', 'margin-inline') + px('.bw-kids-arrow', 'width') + gap + px('.bw-kids', 'margin-inline') + px('.bw-kids', 'min-width') + gap, px('.bw-lined>.bw-row-icon', 'margin-inline-end'))
+  // A finger also gets the status dot: 26px back, and the indentation, is the edge of the row. The arrow comes later in the page, so it lies above the dot.
+  assert.match(css.map((rule) => rule.join('|')).join('\n'), /\.bw-parent:not\(\.bw-selecting\)>\.bw-kids-arrow::after\|inset-inline:calc\(-26px - var\(--bw-indent,0px\)\) 0/)
   assert.ok(tree.row('p').querySelector('.bw-row-icon').compareDocumentPosition(tree.toggle('p')) & tree.window.Node.DOCUMENT_POSITION_FOLLOWING)
 }))
 
-test('collapse: what comes up when the mouse enters the row takes no place from the number of a parent', withTree({
-  sessions: FAMILY(), workspaces: { pinnedSessionIds: ['p', 'x'] },
-  services: () => ({ uiWorkspace: { openSession() {}, archiveSession: async () => {}, pinSession: async () => {}, unpinSession: async () => {} } }),
-}, async (tree) => {
-  // jsdom knows no hover. What the mouse changes on a parent is only what is seen, and buttons, time and pin lie in one cell.
-  const css = [...tree.window.document.querySelector('style').textContent.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, at, rules]) => [at, rules])
-  const steady = css.filter(([at]) => /:hover|\.menu-open/.test(at) && at.includes('bw-row-end-steady'))
-  assert.deepEqual(steady.map(([, rules]) => rules), ['visibility:visible', 'visibility:hidden'])
-  // The rule for all rows takes time and pin away then. On a parent both keep their place, so a stronger rule holds them.
-  const holds = (name, value) => css.some(([at, rules]) => at.includes('.bw-row-end-steady ' + name) && !/:hover/.test(at) && rules === 'display:' + value)
-  assert.ok(holds('.bw-row-time', 'inline') && holds('.bw-pin-indicator', 'inline-flex'))
-  const style = (id, name) => tree.window.getComputedStyle(tree.row(id).querySelector(name))
-  assert.equal(style('p', '.bw-row-end').display, 'grid')
-  assert.ok(css.some(([at, rules]) => at.trim().endsWith('.bw-row-end-steady>*') && rules === 'grid-area:1/1'))
-  assert.deepEqual([style('p', '.bw-row-actions').display, style('p', '.bw-row-actions').visibility], ['flex', 'hidden'])
-  assert.ok(tree.row('p').querySelector('.bw-row-end .bw-pin-indicator') && tree.row('p').querySelector('.bw-row-end .bw-row-time'))
-  assert.deepEqual([style('x', '.bw-row-end').display, style('x', '.bw-row-actions').display], ['contents', 'none'], 'a row without children is as it was')
-}))
-
-test('collapse: a second click at the same place closes again, although the dot is gone', withTree({
+test('collapse: a click on the dot of the children opens the session, like the rest of the row', withTree({
   sessions: FAMILY(), statuses: new Map([['a', { running: true }]]),
 }, async (tree) => {
-  assert.equal(tree.number('p').classList.contains('bw-kids-dotless'), false)
-  await tree.open('p'); assert.equal(tree.dot('p'), null); assert.ok(tree.number('p').classList.contains('bw-kids-dotless'))
-  assert.equal(tree.window.getComputedStyle(tree.number('p')).getPropertyValue('padding-inline-start'), '18px', 'the dot and the gap beside it')
-  await tree.act(() => tree.lists.statuses.set(new Map())); assert.equal(tree.number('p').classList.contains('bw-kids-dotless'), false)
+  await tree.fire(tree.row('p').querySelector('.bw-kids-state'), 'click')
+  assert.deepEqual([tree.took().length, tree.shown()], [1, ['p', 'x']])
+}))
+
+test('titles make room only in a list in which a session has children, each list for itself', withTree({
+  sessions: [...FAMILY(), session('v'), session('w'), session('loose')], spaces: { W: ['p', 'a', 'b', 'x'], V: ['v', 'w'] },
+}, async (tree) => {
+  assert.deepEqual(tree.lined(), ['x'], 'not the other workspace, not the sessions without one')
+  await tree.open('p'); assert.deepEqual(tree.lined(), ['a', 'b', 'x'], 'the children line up among themselves'); await tree.open('p')
+  // A child in another workspace makes its parent a parent, and nothing of its own list.
+  const list = tree.lists.sessions.getSnapshot()
+  await tree.act(() => tree.lists.sessions.set({ ...list, byId: { ...list.byId, w: session('w', 'loose') } }))
+  assert.deepEqual(tree.lined(), ['x']); assert.ok(tree.row('loose').classList.contains('bw-parent'))
+  await tree.act(() => tree.lists.sessions.set({ ...list, byId: { ...list.byId, extra: session('extra'), w: session('w', 'loose') }, ids: [...list.ids, 'extra'] }))
+  assert.deepEqual(tree.lined(), ['x', 'extra'], 'sessions without a workspace are a list like any other')
+}))
+
+test('titles keep their place while things open and close, and only what the filters show counts', withTree({
+  sessions: [session('x', undefined, { updatedAt: Date.now() }), session('y', undefined, { updatedAt: Date.now() }), session('g/p'), session('a', 'g/p')],
+}, async (tree) => {
+  const group = () => tree.window.document.querySelector('.bw-sgroup-row')
+  assert.deepEqual(tree.lined(), ['x', 'y'])
+  await tree.fire(group(), 'click'); assert.deepEqual(tree.shown(), ['x', 'y']); assert.deepEqual(tree.lined(), ['x', 'y'], 'the parent is in a closed group')
+  await tree.act(() => tree.actions.setPref('sessionLimit', 1)); assert.deepEqual([tree.shown().length, tree.lined().length], [1, 1], 'the parent may lie behind "show more"')
+  await tree.act(() => tree.actions.setPref('sessionLimit', 0)); await tree.search('x'); assert.deepEqual(tree.lined(), [], 'a search shows no arrows'); await tree.search('')
+  assert.deepEqual(tree.lined(), ['x', 'y'])
+  await tree.act(() => tree.actions.setPref('sessionAgeDays', 7)); assert.deepEqual(tree.lined(), [], 'too old to be shown')
+  await tree.act(() => tree.actions.setPref('sessionAgeDays', 0)); assert.deepEqual(tree.lined(), ['x', 'y'])
+  await tree.set({ archivedSessionIds: ['g/p', 'a'] }); assert.deepEqual(tree.lined(), [], 'archived and hidden')
+  await tree.act(() => tree.actions.setArchivedFilter('show')); assert.deepEqual(tree.lined(), ['x', 'y'], 'archived and shown')
 }))
 
 test('collapse: while sessions are being selected, the arrow and the number still only open and close', withTree({

@@ -177,27 +177,31 @@ window.__ModuleLoader__.load({
       // count / relative time) opts out — stroked meta text outshines the title
       // it is supposed to support.
       '.bw-row-count,.bw-row-time{-webkit-text-stroke-width:0}',
-      '.bw-kids{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 4px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;cursor:pointer}',
-      // Opening takes the dot away. Its room stays part of the control, so that a second click at the same place closes again.
-      '.bw-kids-dotless{padding-inline-start:18px}',
+      // A parent shows status, arrow, number, title. The number has room for two
+      // digits, so 1 and 12 children put the title at the same place, 26px after
+      // where it is without them. `bw-lined` gives the same 26px to the other rows.
+      '.bw-parent>.bw-select-box{order:-3}',
+      '.bw-parent>.bw-row-icon{order:-2}',
+      '.bw-parent>.bw-kids-arrow,.bw-parent>.bw-kids{order:-1}',
+      '.bw-lined>.bw-row-icon{margin-inline-end:26px}',
+      '.bw-kids-arrow{position:relative;align-self:stretch;flex:none;width:14px;margin-inline:-4px 0;display:flex;align-items:center;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}',
+      '.bw-kids{position:relative;flex:none;display:inline-flex;align-items:center;min-width:16px;height:20px;margin-inline:-7px -5px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer}',
       '.bw-kids:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15))}',
       '.bw-kids-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b8def) 18%,transparent);color:var(--dsw-alias-state-business-primary,#5b8def)}',
-      // The arrow lies in the empty strip before the status cell: a row starts
-      // one 12px step after its folder, so 12px back is the folder's own arrow.
-      // The control is as high as the row and reaches 8px to the left; the
-      // 14px drawing may run 2px past it, but takes no click there, which
-      // leaves the whole check box of a selection to the check box.
-      '.bw-kids-arrow{position:absolute;inset-block:0;inset-inline-start:calc(var(--bw-indent,0px) - 4px);width:12px;display:flex;align-items:center;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}',
-      '.bw-kids-arrow::after{content:"";position:absolute;inset-block:0;inset-inline:-8px 0}',
+      '.bw-kids-state{flex:none;display:inline-flex}',
+      // Both answer over the whole height of the row.
+      '.bw-kids-arrow::after,.bw-kids::after{content:"";position:absolute}',
+      '.bw-kids-arrow::after{inset-block:0;inset-inline:-2px 0}',
+      '.bw-kids::after{inset-block:calc(10px - var(--bw-session-h,32px) / 2);inset-inline:0}',
       '.bw-kids-arrow .bw-chevron{width:14px;height:20px;border-radius:var(--dsw-radius-sm,6px);pointer-events:none}',
       '.bw-kids-arrow:hover .bw-chevron{color:var(--dsw-alias-label-primary,#e6e6e6)}',
       '.bw-kids-arrow-current .bw-chevron,.bw-kids-arrow-current:hover .bw-chevron{color:var(--dsw-alias-state-business-primary,#5b8def)}',
       '.bw-kids-arrow:focus-visible{outline:none}',
       '.bw-kids-arrow:focus-visible .bw-chevron{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#5b8def));outline-offset:-1px}',
-      // A finger also gets the status cell, up to where the title starts. The arrow
-      // comes later in the row than that cell, so it lies above a running or waiting dot too.
-      // While selecting it keeps away from the check box: a browser gives a tap to the control next to it.
-      '@media (pointer:coarse){.bw-kids-arrow::after{inset-inline:-12px -18px}.bw-selecting>.bw-kids-arrow{pointer-events:none}.bw-selecting>.bw-kids-arrow::after{pointer-events:auto;inset-inline-end:6px}}',
+      // A finger also gets the status dot and everything before it, up to the edge
+      // of the row. The arrow comes later in the page than that cell, so it lies
+      // above a running or waiting dot too. A selection keeps that place for its check box.
+      '@media (pointer:coarse){.bw-parent:not(.bw-selecting)>.bw-kids-arrow::after{inset-inline:calc(-26px - var(--bw-indent,0px)) 0}}',
       '.bw-started-by{flex:none;font-size:12px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
       '.bw-elsewhere{flex:0 1 auto;min-width:0;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 5px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15));color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:11px;line-height:16px}',
       '.bw-row-trailing{flex:none;display:inline-flex;align-items:center;gap:6px;color:var(--dsw-alias-label-tertiary,#9a9a9a)}',
@@ -206,17 +210,6 @@ window.__ModuleLoader__.load({
       '.bw-row:hover .bw-row-time,.bw-row:hover .bw-row-count,.bw-row:hover .bw-pin-indicator,.bw-row.menu-open .bw-row-time,.bw-row.menu-open .bw-row-count,.bw-row.menu-open .bw-pin-indicator{display:none}',
       '.bw-row-archived .bw-row-label{color:var(--dsw-alias-label-caption,#8a8a8a)}',
       '.bw-pin-indicator{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--dsw-alias-label-caption,#adb2b8);margin:0 0 0 6px}',
-      // Without children the two wrappers are not there for the layout. With them
-      // both cells lie on each other, and hovering only changes which one is seen.
-      '.bw-row-end,.bw-row-rest{display:contents}',
-      '.bw-row-end-steady{flex:none;display:grid;align-items:center;justify-items:end}',
-      '.bw-row-end-steady>*{grid-area:1/1}',
-      '.bw-row-end-steady>.bw-row-rest{display:flex;align-items:center;gap:6px}',
-      '.bw-session-row:not(.bw-selecting) .bw-row-end-steady .bw-row-time{display:inline}',
-      '.bw-row.bw-session-row .bw-row-end-steady .bw-pin-indicator{display:inline-flex}',
-      '.bw-session-row .bw-row-end-steady>.bw-row-actions{display:flex;visibility:hidden}',
-      '.bw-session-row:hover .bw-row-end-steady>.bw-row-actions,.bw-session-row.menu-open .bw-row-end-steady>.bw-row-actions{visibility:visible}',
-      '.bw-session-row:hover .bw-row-end-steady>.bw-row-rest,.bw-session-row.menu-open .bw-row-end-steady>.bw-row-rest{visibility:hidden}',
       '.bw-overflow-row{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;cursor:pointer;padding:4px 6px;font-family:inherit}',
       '.bw-overflow-row:hover{color:var(--dsw-alias-label-secondary,#b8b8b8)}',
       '.bw-dot{flex:none;width:6px;height:6px;border-radius:50%;background:transparent}',
