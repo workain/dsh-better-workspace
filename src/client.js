@@ -4627,6 +4627,10 @@ window.__ModuleLoader__.load({
           for (const id of Object.keys(list.byId)) {
             const summary = list.byId[id]
             if (!summary || summary.blank !== true || seen.sessions.has(id)) continue
+            // Another page started it (harness-control#2934), so that page picks the
+            // color. Not recorded as seen: this page's own session carries the mark
+            // too until its create response arrives.
+            if (summary.startedElsewhere) continue
             sessionRowsSeen = true
             if (!seen.sessionsSeeded) { seen.sessions.add(id); continue }
             seen.sessions.add(id)
@@ -7863,7 +7867,8 @@ window.__ModuleLoader__.load({
         const blankId = raw && raw.path
           ? (list.ids || []).find((sid) => {
             const summary = list.byId[sid]
-            return summary && summary.blank === true && summary.cwd === raw.path
+            // startedElsewhere: another page is preparing that blank (harness-control#2934).
+            return summary && summary.blank === true && !summary.startedElsewhere && summary.cwd === raw.path
               && blankIds.indexOf(sid) !== -1 && !archivedSet.has(sid)
           })
           : undefined

@@ -119,7 +119,7 @@ export async function mountTree({ present = true, sessions, workspaces, statuses
     Menu: (props) => { if (props.open) menu = props; return props.anchor || null },
     Modal: (props) => (props.open ? React.createElement('section', { 'data-modal': props.title }, props.children, props.footer) : null),
     StateDot: (props) => React.createElement('i', { 'data-state': props.state }),
-    Button: (props) => React.createElement('button', { type: 'button', onClick: props.onClick, 'data-variant': props.variant }, props.children),
+    Button: (props) => React.createElement('button', { type: 'button', onClick: props.onClick, disabled: props.disabled, 'data-variant': props.variant }, props.children),
   }
   const modules = { react: React, '@deepseek-ai/dsh-client-store': storeKitOf(saved, (store) => { view = store }), '@deepseek-ai/dsh-client-ui-primitives': ui }
   const require = (id) => modules[id] || {}
@@ -162,6 +162,8 @@ export async function mountTree({ present = true, sessions, workspaces, statuses
     act: (run) => act(async () => { await run() }),
     took: () => calls.splice(0),
     menuOf: async (id) => { await fire(row(id), 'contextmenu'); return menu.items.map((item) => item.id) },
+    /** Selects an entry of the menu that is open now. */
+    selectMenu: (item) => act(async () => { menu.onSelect(item) }),
     pickMenu: async (id, item) => {
       await fire(row(id), 'contextmenu')
       assert.ok(menu, 'the row menu opened')

@@ -389,11 +389,15 @@ test('a list of the Host that comes late does not end the record', withFamily({}
   await undo(tree, host, 'p'); assert.deepEqual(host.archived, [])
 }))
 
-test('what could not be restored is named, the others come back, and once more restores the rest', withFamily({}, async (tree, host) => {
+test('what could not be restored is named, the others come back; it stays in the archive until it is restored itself', withFamily({}, async (tree, host) => {
+  const restore = (id) => tree.act(async () => { await host.service.unarchiveSession(id).catch(() => {}); await later(20) })
   await tree.act(() => host.shipped('p')); host.denied = ['g']
-  await tree.act(async () => { await host.service.unarchiveSession('p').catch(() => {}); await later(20) })
+  await restore('p')
   assert.deepEqual(host.archived, ['g'])
   assert.match(tree.modal().textContent, /children\.restoreLeft T-g \(denied\)/)
+  host.denied = []
+  await restore('p'); assert.deepEqual(host.archived, ['g'], 'the parent is back already, so its archive is over')
+  await restore('g'); assert.deepEqual(host.archived, [])
 }))
 
 /* ---------------------------- while it runs ------------------------------- */
