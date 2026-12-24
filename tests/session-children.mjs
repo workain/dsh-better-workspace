@@ -215,6 +215,9 @@ test('collapse: what comes up when the mouse enters the row takes no place from 
   const css = [...tree.window.document.querySelector('style').textContent.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, at, rules]) => [at, rules])
   const steady = css.filter(([at]) => /:hover|\.menu-open/.test(at) && at.includes('bw-row-end-steady'))
   assert.deepEqual(steady.map(([, rules]) => rules), ['visibility:visible', 'visibility:hidden'])
+  // The rule for all rows takes time and pin away then. On a parent both keep their place, so a stronger rule holds them.
+  const holds = (name, value) => css.some(([at, rules]) => at.includes('.bw-row-end-steady ' + name) && !/:hover/.test(at) && rules === 'display:' + value)
+  assert.ok(holds('.bw-row-time', 'inline') && holds('.bw-pin-indicator', 'inline-flex'))
   const style = (id, name) => tree.window.getComputedStyle(tree.row(id).querySelector(name))
   assert.equal(style('p', '.bw-row-end').display, 'grid')
   assert.ok(css.some(([at, rules]) => at.trim().endsWith('.bw-row-end-steady>*') && rules === 'grid-area:1/1'))
@@ -228,6 +231,7 @@ test('collapse: a second click at the same place closes again, although the dot 
 }, async (tree) => {
   assert.equal(tree.number('p').classList.contains('bw-kids-dotless'), false)
   await tree.open('p'); assert.equal(tree.dot('p'), null); assert.ok(tree.number('p').classList.contains('bw-kids-dotless'))
+  assert.equal(tree.window.getComputedStyle(tree.number('p')).getPropertyValue('padding-inline-start'), '18px', 'the dot and the gap beside it')
   await tree.act(() => tree.lists.statuses.set(new Map())); assert.equal(tree.number('p').classList.contains('bw-kids-dotless'), false)
 }))
 
