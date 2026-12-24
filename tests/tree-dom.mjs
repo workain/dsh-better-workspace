@@ -75,9 +75,10 @@ function createContext(services) {
 
 /**
  * @param sessions - id -> summary, @param workspaces - fields of the workspace
- * list, @param statuses - Map id -> live status, @param saved - a persisted view.
+ * list, @param statuses - Map id -> live status, @param saved - a persisted view,
+ * @param services - (lists, calls) => more or other Host services.
  */
-export async function mountTree({ present = true, sessions, workspaces, statuses = new Map(), saved } = {}) {
+export async function mountTree({ present = true, sessions, workspaces, statuses = new Map(), saved, services } = {}) {
   const dom = new JSDOM('<!DOCTYPE html><div id="root"></div>', { url: 'https://dsh.invalid/' })
   const { window } = dom
   Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, getComputedStyle: window.getComputedStyle.bind(window), IS_REACT_ACT_ENVIRONMENT: true })
@@ -109,15 +110,16 @@ export async function mountTree({ present = true, sessions, workspaces, statuses
     remote: { $mount: async () => () => {} },
     'remote.betterWorkspaceTitles': { read: async () => ({ ok: true, value: [] }) },
     ...(present ? { sessionLinks: links } : {}),
+    ...(services ? services(lists, calls) : {}),
   })
 
   let menu = null
   let view = null
   const ui = {
     Menu: (props) => { if (props.open) menu = props; return props.anchor || null },
-    Modal: (props) => (props.open ? React.createElement('section', { 'data-modal': props.title }, props.children) : null),
+    Modal: (props) => (props.open ? React.createElement('section', { 'data-modal': props.title }, props.children, props.footer) : null),
     StateDot: (props) => React.createElement('i', { 'data-state': props.state }),
-    Button: (props) => React.createElement('button', { type: 'button' }, props.children),
+    Button: (props) => React.createElement('button', { type: 'button', onClick: props.onClick, 'data-variant': props.variant }, props.children),
   }
   const modules = { react: React, '@deepseek-ai/dsh-client-store': storeKitOf(saved, (store) => { view = store }), '@deepseek-ai/dsh-client-ui-primitives': ui }
   const require = (id) => modules[id] || {}
@@ -159,6 +161,7 @@ export async function mountTree({ present = true, sessions, workspaces, statuses
     view: () => view.getSnapshot(),
     act: (run) => act(async () => { await run() }),
     took: () => calls.splice(0),
+    menuOf: async (id) => { await fire(row(id), 'contextmenu'); return menu.items.map((item) => item.id) },
     pickMenu: async (id, item) => {
       await fire(row(id), 'contextmenu')
       assert.ok(menu, 'the row menu opened')

@@ -521,7 +521,7 @@ test('title cache: persisted key, batch learning, debounced save, bounded evicti
   assert.match(text, /return sessionTitleOf\(summary, t, rememberedTitleOf\(id\)\)/)
   assert.match(text, /title: rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)/)
   assert.match(text, /leaf: rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)/)
-  assert.match(text, /rowTitleOf\(dialog\.sessionId, summary, prefsMap\.graftTitlePrefix !== false\)/)
+  assert.match(text, /rowTitleOf\(id, summary, prefsMap\.graftTitlePrefix !== false\)\) \|\| id/)
   // Manual renames forget the grafted display AND update the cached baseline
   // with the typed title (issue #25).
   assert.match(text, /forgetDisplay\(String\(sessionId\), title\)/)
@@ -1199,14 +1199,12 @@ test('official mirror: pin/archive surface, archived filter, gates, status migra
   assert.match(text, /statusMap = typeof useSessionStatus === 'function' \? useSessionStatus\(s => s\) : null/)
   assert.match(text, /pending: visiblePendingKind\(st && st\.pendingInteraction && st\.pendingInteraction\.kind\)/)
   assert.match(text, /completed: summary\.completed === true \|\| \(st && st\.completionUnread === true\)/)
-  // Pin/unpin/unarchive reach the injected face feature-probed; archive
-  // passes the stopActivity hop through for the confirmation flow.
+  // Pin/unpin/unarchive reach the injected face feature-probed. Archive and
+  // unarchive cover the child sessions: tests/session-subtree.mjs.
   assert.match(text, /pinSession: typeof uiWorkspace\.pinSession === 'function'/)
   assert.match(text, /unpinSession: typeof uiWorkspace\.unpinSession === 'function'/)
   assert.match(text, /unarchiveSession: typeof uiWorkspace\.unarchiveSession === 'function'/)
-  assert.match(text, /archiveSession: \(sessionId, options\) => uiWorkspace\.archiveSession\(sessionId, options\)/)
-  assert.match(text, /reason\.name === 'WorkspaceArchiveError'/)
-  assert.match(text, /stopActivity: true/)
+  assert.match(text, /archiveSession: \(sessionId\) => archiveWithChildren\(sessionId\)/)
   // The archived filter mirrors the official ArchivedFilter semantics and
   // lives in the view store next to groupBy/orderBy.
   assert.match(text, /if \(archivedFilter === 'show'\) return true/)
