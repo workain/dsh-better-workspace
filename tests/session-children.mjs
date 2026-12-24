@@ -212,6 +212,8 @@ test('collapse: status dot, arrow, number and title are drawn in this order, and
   const px = (at, name) => (new RegExp('(?:^|;)' + name + ':([^;]+)').exec(css.find(([own, rules]) => own === at && rules.includes(name + ':'))[1])[1]).split(' ').reduce((sum, value) => sum + parseFloat(value), 0)
   const gap = px('.bw-row', 'gap')
   assert.equal(px('.bw-kids-arrow', 'margin-inline') + px('.bw-kids-arrow', 'width') + gap + px('.bw-kids', 'margin-inline') + px('.bw-kids', 'min-width') + gap, px('.bw-lined>.bw-row-icon', 'margin-inline-end'))
+  // Arrow and number answer over the whole height of the row, 6px above and below the 20px of the number.
+  assert.deepEqual(css.filter(([at]) => /^\.bw-kids(-arrow)?::after/.test(at)), [['.bw-kids-arrow::after,.bw-kids::after', 'content:"";position:absolute'], ['.bw-kids-arrow::after', 'inset-block:0;inset-inline:-2px 0'], ['.bw-kids::after', 'inset-block:calc(10px - var(--bw-session-h,32px) / 2);inset-inline:0']])
   // A finger also gets the status dot: 26px back, and the indentation, is the edge of the row. The arrow comes later in the page, so it lies above the dot.
   assert.match(css.map((rule) => rule.join('|')).join('\n'), /\.bw-parent:not\(\.bw-selecting\)>\.bw-kids-arrow::after\|inset-inline:calc\(-26px - var\(--bw-indent,0px\)\) 0/)
   assert.ok(tree.row('p').querySelector('.bw-row-icon').compareDocumentPosition(tree.toggle('p')) & tree.window.Node.DOCUMENT_POSITION_FOLLOWING)
@@ -235,6 +237,10 @@ test('titles make room only in a list in which a session has children, each list
   assert.deepEqual(tree.lined(), ['x']); assert.ok(tree.row('loose').classList.contains('bw-parent'))
   await tree.act(() => tree.lists.sessions.set({ ...list, byId: { ...list.byId, extra: session('extra'), w: session('w', 'loose') }, ids: [...list.ids, 'extra'] }))
   assert.deepEqual(tree.lined(), ['x', 'extra'], 'sessions without a workspace are a list like any other')
+}))
+
+test('titles line up inside a title group too', withTree({ sessions: [session('g/p'), session('a', 'g/p'), session('g/y'), session('z')] }, async (tree) => {
+  assert.deepEqual(tree.lined(), ['g/y', 'z'])
 }))
 
 test('titles keep their place while things open and close, and only what the filters show counts', withTree({
@@ -504,7 +510,7 @@ test('nested and second rows are the same real links as every row', withTree({
 // p (a person's) -> c -> g, g2, and x beside them.
 const TWO = () => [session('p'), session('c', 'p'), session('g', 'c', { depth: 2 }), session('g2', 'c', { depth: 2 }), session('x')]
 const asks = (id) => new Map([[id, { pendingInteraction: { kind: 'approval' } }]])
-const count = (tree, id) => tree.number(id).querySelector('.bw-kids-count').textContent
+const count = (tree, id) => tree.number(id).textContent
 
 test('a grandchild is shown two deep, each level opens by itself', withTree({ sessions: TWO() }, async (tree) => {
   assert.deepEqual(tree.shown(), ['p', 'x'])

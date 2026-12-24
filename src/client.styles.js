@@ -186,8 +186,11 @@ window.__ModuleLoader__.load({
       '.bw-lined>.bw-row-icon{margin-inline-end:26px}',
       '.bw-kids-arrow{position:relative;align-self:stretch;flex:none;width:14px;margin-inline:-4px 0;display:flex;align-items:center;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}',
       '.bw-kids{position:relative;flex:none;display:inline-flex;align-items:center;min-width:16px;height:20px;margin-inline:-7px -5px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;font-variant-numeric:tabular-nums;cursor:pointer}',
-      '.bw-kids:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15))}',
-      '.bw-kids-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b8def) 18%,transparent);color:var(--dsw-alias-state-business-primary,#5b8def)}',
+      '.bw-kids:hover{color:var(--dsw-alias-label-primary,#e6e6e6)}',
+      '.bw-kids-current,.bw-kids-current:hover{color:var(--dsw-alias-state-business-primary,#5b8def)}',
+      // The tint and the focus ring go around arrow and number together.
+      '.bw-kids::before{content:"";position:absolute;inset-block:0;inset-inline:-14px -1px;border-radius:inherit;pointer-events:none}',
+      '.bw-kids-current::before{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b8def) 18%,transparent)}',
       '.bw-kids-state{flex:none;display:inline-flex}',
       // Both answer over the whole height of the row.
       '.bw-kids-arrow::after,.bw-kids::after{content:"";position:absolute}',
@@ -197,7 +200,7 @@ window.__ModuleLoader__.load({
       '.bw-kids-arrow:hover .bw-chevron{color:var(--dsw-alias-label-primary,#e6e6e6)}',
       '.bw-kids-arrow-current .bw-chevron,.bw-kids-arrow-current:hover .bw-chevron{color:var(--dsw-alias-state-business-primary,#5b8def)}',
       '.bw-kids-arrow:focus-visible{outline:none}',
-      '.bw-kids-arrow:focus-visible .bw-chevron{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#5b8def));outline-offset:-1px}',
+      '.bw-kids-arrow:focus-visible+.bw-kids::before{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#5b8def));outline-offset:-1px}',
       // A finger also gets the status dot and everything before it, up to the edge
       // of the row. The arrow comes later in the page than that cell, so it lies
       // above a running or waiting dot too. A selection keeps that place for its check box.
