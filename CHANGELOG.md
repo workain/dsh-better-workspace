@@ -3,6 +3,14 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.25 — 2026-12-24
+
+- fix (workain/harness-control#2934): an empty session that another page or a plugin started is left alone. "New session" with a preset opens a session of its own instead of taking over such a session, and the automatic row colour skips it until it has content. dsh marks these rows with `startedElsewhere` (workain/deepseek-harness#103); with an older dsh nothing changes.
+- feat (workain/harness-control#2962): the arrow and the number of child sessions stand before the title. In a folder that has a session with children, all titles line up and start a little further right.
+- On a touch screen, a tap on the status dot of a session with children opens and closes them.
+- Needs session-messenger 0.5.3 or later for the question before a session with working children is archived.
+- test: `tests/started-elsewhere.mjs`.
+
 ## v0.45.0-workain.24 — 2026-12-24
 
 - feat (workain/dsh-automation-plugins#45): archiving a session archives the child sessions below it, both levels. Pin it together with session-messenger 0.5.3, which tells the Host what still works below a session; without it, an idle session is archived without a question about its children.
