@@ -176,11 +176,11 @@ test('collapse: closed by default, with a count and the strongest status dot', w
   assert.deepEqual(tree.took(), [], 'the toggle never opens a session')
 }))
 
-test('collapse: the arrow comes first in the row and is the only control for the keyboard; the number does the same for the mouse', withTree({
+test('collapse: the arrow follows the title in the page and is the only control for the keyboard; the number does the same for the mouse', withTree({
   sessions: FAMILY(),
 }, async (tree) => {
   const row = tree.row('p')
-  assert.ok(row.firstElementChild === tree.toggle('p'))
+  assert.ok(tree.title('p').nextElementSibling === tree.toggle('p'), 'read after the title, wherever it is drawn')
   assert.equal(tree.toggle('p').tagName, 'BUTTON', 'Enter and Space are the browser\'s')
   assert.equal(tree.toggle('p').tabIndex, 0)
   assert.equal(tree.number('p').getAttribute('aria-hidden'), 'true')
@@ -202,6 +202,30 @@ test('collapse: the arrow comes first in the row and is the only control for the
   assert.match(css, /\.bw-row\{[^}]*padding-inline-start:calc\(8px \+ var\(--bw-indent,0px\)\)/)
   assert.match(css, /\.bw-kids-arrow\{[^}]*inset-inline-start:calc\(var\(--bw-indent,0px\) - 4px\)/)
   assert.match(css, /\(pointer:coarse\)\{\.bw-session-row:not\(\.bw-selecting\)>\.bw-kids-arrow::after/, 'a finger gets more, but never the check box')
+}))
+
+test('collapse: what comes up when the mouse enters the row takes no place from the number of a parent', withTree({
+  sessions: FAMILY(), workspaces: { pinnedSessionIds: ['p', 'x'] },
+  services: () => ({ uiWorkspace: { openSession() {}, archiveSession: async () => {}, pinSession: async () => {}, unpinSession: async () => {} } }),
+}, async (tree) => {
+  // jsdom knows no hover. What the mouse changes on a parent is only what is seen, and buttons, time and pin lie in one cell.
+  const css = [...tree.window.document.querySelector('style').textContent.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, at, rules]) => [at, rules])
+  const steady = css.filter(([at]) => /:hover|\.menu-open/.test(at) && at.includes('bw-row-end-steady'))
+  assert.deepEqual(steady.map(([, rules]) => rules), ['visibility:visible', 'visibility:hidden'])
+  const style = (id, name) => tree.window.getComputedStyle(tree.row(id).querySelector(name))
+  assert.equal(style('p', '.bw-row-end').display, 'grid')
+  assert.ok(css.some(([at, rules]) => at.trim().endsWith('.bw-row-end-steady>*') && rules === 'grid-area:1/1'))
+  assert.deepEqual([style('p', '.bw-row-actions').display, style('p', '.bw-row-actions').visibility], ['flex', 'hidden'])
+  assert.ok(tree.row('p').querySelector('.bw-row-end .bw-pin-indicator') && tree.row('p').querySelector('.bw-row-end .bw-row-time'))
+  assert.deepEqual([style('x', '.bw-row-end').display, style('x', '.bw-row-actions').display], ['contents', 'none'], 'a row without children is as it was')
+}))
+
+test('collapse: a second click at the same place closes again, although the dot is gone', withTree({
+  sessions: FAMILY(), statuses: new Map([['a', { running: true }]]),
+}, async (tree) => {
+  assert.equal(tree.number('p').classList.contains('bw-kids-dotless'), false)
+  await tree.open('p'); assert.equal(tree.dot('p'), null); assert.ok(tree.number('p').classList.contains('bw-kids-dotless'))
+  await tree.act(() => tree.lists.statuses.set(new Map())); assert.equal(tree.number('p').classList.contains('bw-kids-dotless'), false)
 }))
 
 test('collapse: while sessions are being selected, the arrow and the number still only open and close', withTree({

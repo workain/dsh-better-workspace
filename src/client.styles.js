@@ -178,6 +178,8 @@ window.__ModuleLoader__.load({
       // it is supposed to support.
       '.bw-row-count,.bw-row-time{-webkit-text-stroke-width:0}',
       '.bw-kids{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 4px;border-radius:var(--dsw-radius-sm,6px);color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;cursor:pointer}',
+      // Opening takes the dot away. Its room stays part of the control, so that a second click at the same place closes again.
+      '.bw-kids-dotless{padding-inline-start:18px}',
       '.bw-kids:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.15))}',
       '.bw-kids-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#5b8def) 18%,transparent);color:var(--dsw-alias-state-business-primary,#5b8def)}',
       // The arrow lies in the empty strip before the status cell: a row starts
@@ -202,6 +204,17 @@ window.__ModuleLoader__.load({
       '.bw-row:hover .bw-row-time,.bw-row:hover .bw-row-count,.bw-row:hover .bw-pin-indicator,.bw-row.menu-open .bw-row-time,.bw-row.menu-open .bw-row-count,.bw-row.menu-open .bw-pin-indicator{display:none}',
       '.bw-row-archived .bw-row-label{color:var(--dsw-alias-label-caption,#8a8a8a)}',
       '.bw-pin-indicator{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:20px;color:var(--dsw-alias-label-caption,#adb2b8);margin:0 0 0 6px}',
+      // Without children the two wrappers are not there for the layout. With them
+      // both cells lie on each other, and hovering only changes which one is seen.
+      '.bw-row-end,.bw-row-rest{display:contents}',
+      '.bw-row-end-steady{flex:none;display:grid;align-items:center;justify-items:end}',
+      '.bw-row-end-steady>*{grid-area:1/1}',
+      '.bw-row-end-steady>.bw-row-rest{display:flex;align-items:center;gap:6px}',
+      '.bw-session-row:not(.bw-selecting) .bw-row-end-steady .bw-row-time{display:inline}',
+      '.bw-row.bw-session-row .bw-row-end-steady .bw-pin-indicator{display:inline-flex}',
+      '.bw-session-row .bw-row-end-steady>.bw-row-actions{display:flex;visibility:hidden}',
+      '.bw-session-row:hover .bw-row-end-steady>.bw-row-actions,.bw-session-row.menu-open .bw-row-end-steady>.bw-row-actions{visibility:visible}',
+      '.bw-session-row:hover .bw-row-end-steady>.bw-row-rest,.bw-session-row.menu-open .bw-row-end-steady>.bw-row-rest{visibility:hidden}',
       '.bw-overflow-row{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--dsw-alias-label-tertiary,#9a9a9a);font-size:12px;cursor:pointer;padding:4px 6px;font-family:inherit}',
       '.bw-overflow-row:hover{color:var(--dsw-alias-label-secondary,#b8b8b8)}',
       '.bw-dot{flex:none;width:6px;height:6px;border-radius:50%;background:transparent}',

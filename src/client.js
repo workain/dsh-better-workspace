@@ -2977,18 +2977,6 @@ window.__ModuleLoader__.load({
         ...(dragEvents || {}),
         ...menuTriggerProps(onContextMenu),
       },
-        // The arrow of a parent stands where the arrow of its folder stands,
-        // outside the row's flow, so no title and no status dot moves for it.
-        // It is the one control of the children that takes the keyboard and
-        // carries the words; the number at the right end answers the mouse.
-        kids ? E('button', {
-          type: 'button',
-          className: cls('bw-kids-arrow', !kids.open && kids.current && 'bw-kids-arrow-current'),
-          'aria-expanded': kids.open,
-          'aria-label': kidsText,
-          title: kidsText,
-          ...kidsClicks,
-        }, E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14)))) : null,
         // Selection slot (v0.44.0, issue #29): a checkmark cell that appears
         // in the leading gap only while a selection is open, so the normal
         // row keeps its official metrics untouched.
@@ -3025,12 +3013,25 @@ window.__ModuleLoader__.load({
             onClick: (e) => { if (e.ctrlKey || e.metaKey || e.shiftKey) e.stopPropagation(); else e.preventDefault() },
           }, title)
           : E('span', { className: 'bw-row-label bw-title', ref: marquee.titleRef }, title),
+        // The arrow of a parent stands where the arrow of its folder stands,
+        // outside the row's flow, so no title and no status dot moves for it.
+        // It is the one control of the children that takes the keyboard and
+        // carries the words; the number at the right end answers the mouse.
+        // It follows the title, so that a screen reader says that first.
+        kids ? E('button', {
+          type: 'button',
+          className: cls('bw-kids-arrow', !kids.open && kids.current && 'bw-kids-arrow-current'),
+          'aria-expanded': kids.open,
+          'aria-label': kidsText,
+          title: kidsText,
+          ...kidsClicks,
+        }, E('span', { className: cls('bw-chevron', kids.open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14)))) : null,
         startedBy ? E('span', { className: 'bw-started-by', role: 'img', 'aria-label': startedBy, title: startedBy }, '\u21b3') : null,
         elsewhere !== null && elsewhere !== undefined
           ? E('span', { className: 'bw-elsewhere', title: t('children.elsewhere', { workspace: elsewhere }) }, elsewhere)
           : null,
         kids ? E('span', {
-          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current'),
+          className: cls('bw-kids', !kids.open && kids.current && 'bw-kids-current', kids.open && kids.state && 'bw-kids-dotless'),
           'aria-hidden': true,
           title: kidsText,
           ...kidsClicks,
@@ -3043,9 +3044,16 @@ window.__ModuleLoader__.load({
         trailingNode,
         // Official blank rows carry no time, no pin, no actions (a standing
         // "new session" placeholder, not a session).
-        !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
-        !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
-        strip,
+        // On a parent the hover strip and what it replaces share one place that
+        // is always as wide as the wider of them: the number before it must not
+        // move, or a click on it would hit a button that has just come up.
+        E('span', { className: cls('bw-row-end', kids && 'bw-row-end-steady') },
+          E('span', { className: 'bw-row-rest' },
+            !node.blank ? E('span', { className: 'bw-row-time' }, timeLabel(node.updatedAt, now, t)) : null,
+            !node.blank && node.pinned ? E('span', { className: 'bw-pin-indicator', role: 'img', 'aria-label': pinnedTitle || undefined, title: pinnedTitle || undefined }, icon('IconPinFillRegular', 13)) : null,
+          ),
+          strip,
+        ),
       )
       if (hoverCard) {
         const copyText = node.blank || title === '' ? undefined : title
