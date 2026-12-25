@@ -3,6 +3,11 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.26 — 2026-12-25
+
+- fix: session creation keeps the caller. The plugin fills in the preset of the workspace when a session is created. It now passes the call on with the receiver it came with, in every branch and in the second try after a preset that is gone, so dsh knows who asked. Nothing changes in which preset a new session gets.
+- test: `tests/session-creation-caller.mjs`. Part of it runs on an installed dsh, named by `DSH_INSTALL_DIR`, and is skipped without one.
+
 ## v0.45.0-workain.25 — 2026-12-24
 
 - fix (workain/harness-control#2934): an empty session that another page or a plugin started is left alone. "New session" with a preset opens a session of its own instead of taking over such a session, and the automatic row colour skips it until it has content. dsh marks these rows with `startedElsewhere` (workain/deepseek-harness#103); with an older dsh nothing changes.
