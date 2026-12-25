@@ -197,24 +197,29 @@ function installOn(ctx, getOverrides, options) {
 
   ctx.effect(() => {
     const originalCreate = controller.create
+    // The Host passes the caller of a remote call in the receiver: `this.ctx.invocation`. So every call of the
+    // original gets the receiver of this call, not `controller`, which is the service as this plugin sees it and
+    // has no caller. There is no fallback either: without a receiver the original fails as it does without this
+    // plugin, and does not run without its caller.
     const patchedCreate = async function create(request = {}) {
-      if (!request || request.agentPreset !== undefined) return await originalCreate.call(controller, request)
+      const original = (next) => originalCreate.call(this, next)
+      if (!request || request.agentPreset !== undefined) return await original(request)
       await waitForReady()
       let workspaceId = request.workspaceId
       try {
         if (workspaceId === undefined && request.cwd !== undefined) workspaceId = await workspaceIdOf(request.cwd)
-        if (workspaceId === undefined) return await originalCreate.call(controller, request)
+        if (workspaceId === undefined) return await original(request)
         const effective = effectivePresetOf(workspaceId)
-        if (effective === undefined) return await originalCreate.call(controller, request)
+        if (effective === undefined) return await original(request)
         try {
-          return await originalCreate.call(controller, { ...request, agentPreset: effective })
+          return await original({ ...request, agentPreset: effective })
         } catch (error) {
           if (!isPresetResolutionError(error)) throw error
           warn(options, '[dsh-better-workspace] inherited preset could not be applied; using the global default', error)
-          return await originalCreate.call(controller, request)
+          return await original(request)
         }
       } catch (error) {
-        if (isPresetResolutionError(error)) return await originalCreate.call(controller, request)
+        if (isPresetResolutionError(error)) return await original(request)
         throw error
       }
     }

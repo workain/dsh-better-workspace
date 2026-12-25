@@ -3275,7 +3275,7 @@ test('workspace preset inheritance follows the nearest explicit disk ancestor', 
   assert.match(host, /ctx\.inject\(\['workspaceRegistry', 'sessionController'\]/)
   assert.match(host, /controller\.create = patchedCreate/)
   assert.match(host, /agentPreset: effective/)
-  assert.match(host, /if \(!request \|\| request\.agentPreset !== undefined\) return await originalCreate/)
+  assert.match(host, /if \(!request \|\| request\.agentPreset !== undefined\) return await original\(request\)/)
   assert.match(host, /isPresetResolutionError/)
 })
 
