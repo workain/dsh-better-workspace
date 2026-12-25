@@ -6,6 +6,7 @@
 ## v0.45.0-workain.26 — 2026-12-25
 
 - fix: session creation keeps the caller. The plugin fills in the preset of the workspace when a session is created. It now passes the call on with the receiver it came with, in every branch and in the second try after a preset that is gone, so dsh knows who asked. Nothing changes in which preset a new session gets.
+- Known, on an organization's Host with a dsh that records who starts a session: in a folder with its own mode, "New session" opens a new session if you had chosen another mode for your empty one, or had given it a title while it was in the standard mode. The empty one stays, but the list does not show it, and text you had typed there without sending stays with it.
 - test: `tests/session-creation-caller.mjs`. Part of it runs on an installed dsh, named by `DSH_INSTALL_DIR`, and is skipped without one.
 
 ## v0.45.0-workain.25 — 2026-12-24
