@@ -21,6 +21,8 @@
  *  - `sessionController.create` gets the effective preset injected when the
  *    caller named none. On the reuse path the host switches the reused blank
  *    to that preset itself (`reuseLive`), preserving an unsent draft.
+ *    An injected preset is marked as a default (`agentPresetIsDefault`), so the
+ *    host can tell it from one the person chose.
  *  - A request that names a preset is left alone. That keeps one-off presets
  *    (Creator entries, a blank prepared by the preset dialog) authoritative
  *    instead of being re-targeted by the workspace default.
@@ -212,7 +214,9 @@ function installOn(ctx, getOverrides, options) {
         const effective = effectivePresetOf(workspaceId)
         if (effective === undefined) return await original(request)
         try {
-          return await original({ ...request, agentPreset: effective })
+          // The mark tells dsh that nobody asked for this preset, so an empty session keeps the one a person chose.
+          // A dsh that does not know the mark ignores it.
+          return await original({ ...request, agentPreset: effective, agentPresetIsDefault: true })
         } catch (error) {
           if (!isPresetResolutionError(error)) throw error
           warn(options, '[dsh-better-workspace] inherited preset could not be applied; using the global default', error)
