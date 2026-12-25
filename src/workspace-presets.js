@@ -118,7 +118,7 @@ function isPresetResolutionError(error) {
 
 /** Warn lazily: the host's logger is optional in isolated probes. */
 function warn(options, message, error) {
-  if (typeof options.warn === 'function') options.warn(message + ': ' + String(error))
+  if (typeof options.warn === 'function') options.warn(message + (error === undefined ? '' : ': ' + String(error)))
 }
 
 /**
@@ -348,6 +348,8 @@ export function importLegacyWorkspacePresets(ctx, store, options = {}) {
               if (imported !== undefined && typeof options.log === 'function') {
                 options.log('[dsh-better-workspace] legacy workspace presets imported: ' + imported + ' workspace(s)')
               }
+            } catch (error) {
+              warn(options, '[dsh-better-workspace] legacy preset import failed; the next start tries again', error)
             } finally {
               clearTimeout(timer)
               finish()
@@ -394,9 +396,23 @@ async function runLegacyImport(ctx, store, options, signal) {
     return undefined
   }
   if (!Array.isArray(workspaces) || workspaces.length === 0) {
-    // A fresh home can legitimately have no workspace yet; retry next start.
-    warn(options, '[dsh-better-workspace] legacy preset import deferred: workspace registry is empty')
-    return undefined
+    // A new home has nothing stored either. Then the import is over: at the next start it would take a mode that
+    // somebody chose for their own empty session since then for the mode of the folder.
+    // An old home whose workspaces are not listed yet has stored sessions; it is tried again at the next start.
+    let stored
+    try {
+      stored = await persistence.list({ signal })
+    } catch (error) {
+      if (!signal.aborted) warn(options, '[dsh-better-workspace] legacy preset import deferred: session listing failed', error)
+      return undefined
+    }
+    if (signal.aborted) return undefined
+    if (!Array.isArray(stored) || stored.length > 0) {
+      warn(options, '[dsh-better-workspace] legacy preset import deferred: sessions are stored, but no workspace is listed')
+      return undefined
+    }
+    await store.importLegacy({})
+    return 0
   }
   const presets = serviceOf(ctx, 'agentPresets')
   const defaultId = presets && typeof presets.defaultId === 'string' ? presets.defaultId : undefined
