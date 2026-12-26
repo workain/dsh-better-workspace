@@ -22,7 +22,7 @@ function plain({ overrides = { w1: 'chosen' }, failing = [], resolveByPath = asy
   const calls = []
   const sessionController = {
     async create(request) {
-      calls.push([this, request?.agentPreset])
+      calls.push([this, request?.agentPreset, request?.agentPresetIsDefault])
       if (failing.includes(request?.agentPreset)) throw gone()
       return { sessionId: 's' }
     },
@@ -45,6 +45,19 @@ for (const [branch, options, request, presets] of [
   await sessionController.create.call(receiver, request)
   assert.deepEqual(calls.map(([, preset]) => preset), presets)
   assert.ok(calls.every(([self]) => self === receiver), 'each call has the receiver')
+})
+
+test('only a preset that the plugin fills in is marked as a default', async () => {
+  for (const [options, request, marks] of [
+    [{}, { workspaceId: 'w1' }, [['chosen', true]]],
+    [{ failing: ['chosen'] }, { workspaceId: 'w1' }, [['chosen', true], [undefined, undefined]]],
+    [{}, { workspaceId: 'w1', agentPreset: 'own' }, [['own', undefined]]],
+    [{ overrides: {} }, { workspaceId: 'w1' }, [[undefined, undefined]]],
+  ]) {
+    const { calls, sessionController } = plain(options)
+    await sessionController.create(request)
+    assert.deepEqual(calls.map(([, preset, mark]) => [preset, mark]), marks)
+  }
 })
 
 test('the last try, after the default preset failed too, gets the receiver as well', async () => {

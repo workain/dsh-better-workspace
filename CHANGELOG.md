@@ -3,6 +3,13 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.28 — unreleased
+
+- fix (workain/harness-control#3084): in a folder with its own mode, "New session" brings a person back to their own empty session, with the text they have not sent, also after they chose another mode for it. If an administrator changes the folder's mode, an untouched empty session moves to the new one and keeps its text. The plugin sets this mark when it fills in the preset of the workspace.
+- Known: an empty session that was created in the folder's mode before this update keeps its mode, and its text, when an administrator changes the folder's mode. dsh cannot tell whether somebody chose that mode.
+- feat (workain/harness-control#3069): chats started from a start page are drawn under it (projection `workainLanding/origin`); a blank session with a visible child keeps its row. Archiving, restoring and stopping with children are unchanged: a start page chat is archived alone.
+- **Needs dsh build 62 or later** (`engines.dsh`), the first one that knows `agentPresetIsDefault`. A Host that goes back to build 61 must get v0.45.0-workain.27 in the same step. Otherwise dsh skips this version with a message in its log and starts without the session tree.
+
 ## v0.45.0-workain.27 — unreleased
 
 - fix (workain/harness-control#3093): in a new home, the one-time import of folder modes from versions before 0.45 is over at the first start: without a stored session there is nothing to take over. Before, it could be put off, for example while no workspace existed or the default mode was not known yet, and the next start took a mode that somebody had chosen for their own empty session for the mode of the whole folder. An old home whose workspaces are not listed yet still has its import put off, and so has one whose sessions cannot be listed.
