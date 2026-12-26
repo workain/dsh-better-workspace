@@ -5094,9 +5094,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const accounted = new Set()
-      for (const workspace of items || []) for (const id of workspace.sessionIds || []) accounted.add(id)
-
       // Blank sessions with a child under them (harness-control#3069), found
       // once per render: the rows below only look their own id up.
       let filterOfSession = null
@@ -5118,6 +5115,9 @@ window.__ModuleLoader__.load({
         },
       )
       const keptAsParent = (id) => blankParents !== null && blankParents.has(id)
+
+      const accounted = new Set()
+      for (const workspace of items || []) for (const id of workspace.sessionIds || []) accounted.add(id)
       // harness-control#2749: "Ungrouped" is a CLAIM -- that no workspace owns
       // the session. Before the workspace stream's first baseline (`phase`
       // 'pending') `items` is empty because nothing has arrived yet, not because
