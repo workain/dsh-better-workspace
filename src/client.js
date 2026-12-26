@@ -874,6 +874,39 @@ window.__ModuleLoader__.load({
       return map
     }
     /**
+     * Put sessions that no workspace lists into the workspace their folder
+     * belongs to (harness-control#2749): the nearest workspace at or above the
+     * session's `cwd`. The session list and the workspace list arrive
+     * independently, so a session can be known before the workspace that lists
+     * it says so. They come first, like a session that was just started.
+     * Returns `items` itself when there is nothing to add.
+     */
+    const placeByFolder = (items, list) => {
+      if (!items || items.length === 0 || !list || !Array.isArray(list.ids)) return items
+      const listed = new Set()
+      const ownerOf = new Map()
+      for (const w of items) {
+        ownerOf.set(normDiskPath(w.path), w.workspaceId)
+        for (const id of w.sessionIds || []) listed.add(id)
+      }
+      const added = new Map()
+      for (const id of list.ids) {
+        const summary = list.byId[id]
+        if (listed.has(id) || !summary || summary.origin === 'subagent' || !summary.cwd) continue
+        let folder = normDiskPath(summary.cwd)
+        while (folder !== '' && !ownerOf.has(folder)) folder = folder.slice(0, Math.max(0, folder.lastIndexOf('/')))
+        const owner = ownerOf.get(folder)
+        if (owner === undefined) continue
+        const own = added.get(owner)
+        if (own) own.push(id)
+        else added.set(owner, [id])
+      }
+      if (added.size === 0) return items
+      return items.map((w) => (added.has(w.workspaceId) ? { ...w, sessionIds: [...added.get(w.workspaceId), ...(w.sessionIds || [])] } : w))
+    }
+    /** How long the tree only says "loading" before it says that the list is late. The page asks a Host that refuses it again after at most 30 s. */
+    const WORKSPACES_LATE_MS = 35000
+    /**
      * Nearest explicit workspace preset on the ANCESTOR chain (v0.45.0).
      * Sibling name groups are not ancestors: only disk nesting carries a
      * default down. The first override wins, so an outer workspace can set
@@ -4420,7 +4453,7 @@ window.__ModuleLoader__.load({
       // workspaces projection, so the tree, the group labels and the rename
       // prefill agree with the rest of the shell.
       const defaultWorkspaceName = t('workspace.defaultName')
-      const items = React.useMemo(
+      const listedItems = React.useMemo(
         () => withDisplayTitles(storedItems, defaultWorkspaceName),
         [storedItems, defaultWorkspaceName],
       )
@@ -4429,6 +4462,7 @@ window.__ModuleLoader__.load({
       // Registry-global pin set.
       const pinnedSessionIds = useWorkspaces(s => s.pinnedSessionIds) || []
       const list = useSessions(s => s)
+      const items = React.useMemo(() => placeByFolder(listedItems, list), [listedItems, list ? list.ids : null, list ? list.byId : null])
       const serviceSnapshot = React.useSyncExternalStore(bindingStore.subscribe, bindingStore.getSnapshot)
       const serviceBindings = serviceSnapshot.value && serviceSnapshot.value.serviceSessions || {}
       // Workspace groups from settings (see normalizeWorkspaceGroups). Memoised
@@ -4562,6 +4596,16 @@ window.__ModuleLoader__.load({
       // far is pre-existing" can be recorded once (an absent field reads
       // undefined, which is not 'loading').
       const workspaceStreamState = useWorkspaces(s => s.state)
+      // harness-control#2749: waiting for the first list has an end. After it the
+      // tree shows what it knows, says so and offers a reload; it still corrects
+      // itself when the list arrives.
+      const [workspacesLate, setWorkspacesLate] = React.useState(false)
+      React.useEffect(() => {
+        setWorkspacesLate(false)
+        if (phase !== 'pending' || workspaceStreamState === 'error') return undefined
+        const timer = setTimeout(() => setWorkspacesLate(true), WORKSPACES_LATE_MS)
+        return () => clearTimeout(timer)
+      }, [phase, workspaceStreamState === 'error'])
       // Archived-row visibility (v0.20.0, official ArchivedFilter mirror);
       // persisted snapshots from older plugin versions lack the key.
       const archivedFilter = useStore ? (useStore(s => s.archivedFilter) || 'default') : 'default'
@@ -5118,17 +5162,13 @@ window.__ModuleLoader__.load({
 
       const accounted = new Set()
       for (const workspace of items || []) for (const id of workspace.sessionIds || []) accounted.add(id)
-      // harness-control#2749: "Ungrouped" is a CLAIM -- that no workspace owns
-      // the session. Before the workspace stream's first baseline (`phase`
-      // 'pending') `items` is empty because nothing has arrived yet, not because
-      // there are no workspaces, and the session stream is independent of it, so
-      // every session used to be rendered under Ungrouped, apart from the
-      // folders that own it, until the baseline landed (first load, a reconnect
-      // that re-seeds, a slow Host). Hold the bucket empty until the inventory
-      // is known; the tree's empty state already shows '…' for 'pending'. A
-      // stream that FAILED before any baseline ('error') will not deliver one,
-      // so the sessions are shown rather than hidden forever.
-      const workspacesUnknown = phase === 'pending' && workspaceStreamState !== 'error'
+      // harness-control#2749: "Ungrouped" is a CLAIM -- that the session has no
+      // folder. Before the workspace stream's first baseline (`phase` 'pending')
+      // `items` is empty because nothing has arrived yet, so nothing is claimed
+      // and the tree says that it is loading. When the list is late or its stream
+      // failed, the sessions are shown rather than hidden, each under its folder.
+      const workspacesUnknown = phase === 'pending' && workspaceStreamState !== 'error' && !workspacesLate
+      const workspacesFailed = workspaceStreamState === 'error' || (phase === 'pending' && workspacesLate)
       const ungrouped = []
       if (!workspacesUnknown && list && Array.isArray(list.ids)) {
         for (const id of list.ids) {
@@ -5138,6 +5178,18 @@ window.__ModuleLoader__.load({
         }
         ungrouped.sort((a, b) => b.updatedAt - a.updatedAt)
         pinnedPartitionInPlace(ungrouped)
+      }
+      // Of these, a session whose folder is known stands under that folder; no
+      // workspace lists the folder, so it is a plain row without a menu.
+      const looseFolders = new Map()
+      const folderless = []
+      for (const row of ungrouped) {
+        const cwd = list.byId[row.id].cwd
+        if (!cwd) { folderless.push(row); continue }
+        const key = 'folder:' + normDiskPath(cwd)
+        const folder = looseFolders.get(key)
+        if (folder) folder.rows.push(row)
+        else looseFolders.set(key, { path: String(cwd), rows: [row] })
       }
 
       // (v0.36.4) The drag-time chain EXPANSION is retired. Suspending the
@@ -5290,7 +5342,8 @@ window.__ModuleLoader__.load({
         if (!origins) return rows
         if (!forest) {
           const scopes = (items || []).map((w) => ({ id: w.workspaceId, flat: effectiveArchivedFilterOf(w) === 'only', rows: visibleSessionsOf(w) }))
-          scopes.push({ id: null, flat: archivedFilter === 'only', rows: filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching) })
+          scopes.push({ id: null, flat: archivedFilter === 'only', rows: filterSessionsByAge(folderless, sessionAgeDays, currentId, searching) })
+          for (const [key, folder] of looseFolders) scopes.push({ id: key, flat: archivedFilter === 'only', rows: filterSessionsByAge(folder.rows, sessionAgeDays, currentId, searching) })
           forest = nestingFeature.nest(scopes, origins, { currentId, stateOf: sessionStateOf, rankOf: pulseRank })
         }
         return forest.get(scopeId) || rows
@@ -5324,6 +5377,8 @@ window.__ModuleLoader__.load({
         return known ? t('children.startedBy', { title: rowTitleOf(row.startedBy, parent, prefsMap.graftTitlePrefix !== false) }) : t('children.startedByOther')
       }
       const workspaceNameOf = (scopeId) => {
+        const loose = looseFolders.get(scopeId)
+        if (loose) return basename(loose.path) || loose.path
         const workspace = (items || []).find((w) => w.workspaceId === scopeId)
         return workspace ? String(workspace.title || basename(workspace.path)) : t('group.ungrouped')
       }
@@ -7617,34 +7672,50 @@ window.__ModuleLoader__.load({
         }
         return ordered.map((s) => renderSessionRow({ ...s, leaf: s.title }, 0, undefined, ownerIndex.get(s.id)))
       }
+      // One block of sessions that no workspace lists: a folder, or Ungrouped.
+      // Issue #6: it folds like every other group row (chevron + live count);
+      // search keeps it expanded.
+      const renderLooseBlock = ({ key, scope, label, path, rows: all, open, onToggle }) => {
+        const rows = []
+        const visible = filterSessionsByAge(all, sessionAgeDays, currentId, searching)
+        if (visible.length === 0) return rows
+        rows.push(E('div', {
+          key,
+          className: 'bw-row bw-sgroup-row',
+          style: { '--bw-indent': '0px' },
+          title: path,
+          onClick: () => { if (!searching) onToggle() },
+          role: 'treeitem',
+          'aria-expanded': open,
+        },
+          E('span', { className: cls('bw-chevron', open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
+          E('span', { className: 'bw-row-label' }, label),
+          E('span', { className: 'bw-row-count' }, String(visible.length)),
+        ))
+        // These rows have NO workspace, and a session group is a prefix of a
+        // title inside a workspace tree — so there is nothing here to file them
+        // into, and they stay out of the batch gesture (renderSessionRow is
+        // called without a selection scope).
+        if (open) {
+          const top = nestedRowsOf(scope, visible)
+          for (const s of top) rows.push(...renderSessionBranch(s, 0, undefined, linesUp(top)))
+        }
+        return rows
+      }
       const renderUngroupedBlock = () => {
         const rows = []
-        const visible = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching)
-        if (visible.length > 0) {
-          // Issue #6: the Ungrouped bucket folds like every other group row
-          // (chevron + live count); search keeps it expanded.
-          const open = searching || ungroupedOpen
-          rows.push(E('div', {
-            key: 'ungrouped-label',
-            className: 'bw-row bw-sgroup-row',
-            style: { '--bw-indent': '0px' },
-            onClick: () => { if (!searching && actions && typeof actions.setUngroupedOpen === 'function') actions.setUngroupedOpen(!open) },
-            role: 'treeitem',
-            'aria-expanded': open,
-          },
-            E('span', { className: cls('bw-chevron', open && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-            E('span', { className: 'bw-row-label' }, t('group.ungrouped')),
-            E('span', { className: 'bw-row-count' }, String(visible.length)),
-          ))
-          // Ungrouped rows have NO workspace at all, and a session group is a
-          // prefix of a title inside a workspace tree — so there is nothing
-          // here to file them into, and they stay out of the batch gesture
-          // (renderSessionRow is called without a selection scope).
-          if (open) {
-            const top = nestedRowsOf(null, visible)
-            for (const s of top) rows.push(...renderSessionBranch(s, 0, undefined, linesUp(top)))
-          }
+        for (const [key, folder] of looseFolders) {
+          const open = searching || sessionGroupOpen(key)
+          rows.push(...renderLooseBlock({
+            key, scope: key, label: basename(folder.path) || folder.path, path: folder.path, rows: folder.rows, open,
+            onToggle: () => { if (actions && typeof actions.setSessionGroupExpanded === 'function') actions.setSessionGroupExpanded(key, !open) },
+          }))
         }
+        const open = searching || ungroupedOpen
+        rows.push(...renderLooseBlock({
+          key: 'ungrouped-label', scope: null, label: t('group.ungrouped'), rows: folderless, open,
+          onToggle: () => { if (actions && typeof actions.setUngroupedOpen === 'function') actions.setUngroupedOpen(!open) },
+        }))
         return rows
       }
       let bodyRows = []
@@ -7686,7 +7757,14 @@ window.__ModuleLoader__.load({
         bodyRows.push(...renderUngroupedBlock())
       }
       const isEmpty = bodyRows.length === 0
-      if (isEmpty) {
+      if (workspacesFailed) {
+        bodyRows.unshift(E('div', { key: 'workspaces-late', className: 'bw-empty', role: 'status' },
+          E('div', null, t('workspaces.late')),
+          E('button', { type: 'button', className: 'bw-empty-action', onClick: () => window.location.reload() }, t('workspaces.reload')),
+        ))
+      } else if (isEmpty && workspacesUnknown) {
+        bodyRows = [E('div', { key: 'empty', className: 'bw-empty', role: 'status' }, t('workspaces.loading'))]
+      } else if (isEmpty) {
         // rc.2 names the archived-only state and offers the way back
         // (official EmptySessions): the filter is a mode the user can get
         // stuck in, so the empty body explains it and leaves in one click.
@@ -7699,7 +7777,7 @@ window.__ModuleLoader__.load({
                 onClick: () => { if (actions && typeof actions.setArchivedFilter === 'function') actions.setArchivedFilter('default') },
               }, shippedText('empty.viewOthers', t('empty.viewOthers'))),
             )]
-          : [E('div', { key: 'empty', className: 'bw-empty' }, searching ? t('empty.search') : (phase === 'pending' ? '…' : t('empty')))]
+          : [E('div', { key: 'empty', className: 'bw-empty' }, searching ? t('empty.search') : t('empty'))]
       }
       // Keyed-row handoff for AnimatedRows: every body row carries a stable
       // data-row-key (the element's React key when present, array index

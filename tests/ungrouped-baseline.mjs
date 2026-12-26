@@ -35,12 +35,12 @@ const loadUngrouped = () => {
   // Every free name the block reads, supplied as a parameter.
   return new Function(
     'items', 'list', 'phase', 'workspaceStreamState', 'currentId', 'archivedSet', 'archivedFilter',
-    'sessionVisible', 'keptAsParent', 'sessionRowOf', 'pinnedPartitionInPlace',
+    'sessionVisible', 'keptAsParent', 'sessionRowOf', 'pinnedPartitionInPlace', 'workspacesLate', 'normDiskPath',
     body,
   )
 }
 
-const run = ({ items, phase, state }) => {
+const run = ({ items, phase, state, late = false }) => {
   const list = {
     ids: ['s1', 's2', 's3'],
     byId: {
@@ -52,7 +52,7 @@ const run = ({ items, phase, state }) => {
   }
   const rows = loadUngrouped()(
     items, list, phase, state, null, new Set(), 'default',
-    () => true, () => false, (id, { updatedAt }) => ({ id, updatedAt }), () => {},
+    () => true, () => false, (id, { updatedAt }) => ({ id, updatedAt }), () => {}, late, String,
   )
   return rows.map((r) => r.id)
 }
@@ -81,4 +81,8 @@ test('hc#2749: a stream that failed before any baseline still shows the sessions
   // 'error' before a baseline will never deliver one; hiding the sessions
   // forever would be worse than showing them ungrouped.
   assert.deepEqual(run({ items: [], phase: 'pending', state: 'error' }), ['s1', 's2', 's3'])
+})
+
+test('hc#2749: a list that is late does not hide the sessions for ever', () => {
+  assert.deepEqual(run({ items: [], phase: 'pending', state: 'loading', late: true }), ['s1', 's2', 's3'])
 })

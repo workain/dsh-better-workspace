@@ -368,8 +368,8 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   assert.match(text, /const ownerIndex = new Map\(\)/)
   assert.match(text, /if \(!ownerIndex\.has\(id\)\) ownerIndex\.set\(id, workspace\.workspaceId\)/)
   assert.match(text, /renderSessionRow\(\{ \.\.\.s, leaf: s\.title \}, 0, undefined, ownerIndex\.get\(s\.id\)\)/)
-  // Ungrouped rows have no workspace at all — a session group is a title prefix
+  // Rows of a plain folder or of Ungrouped have no workspace — a session group is a title prefix
   // INSIDE a workspace tree, so there is nothing there to file them into.
-  assert.match(text, /const top = nestedRowsOf\(null, visible\)/)
+  assert.match(text, /const top = nestedRowsOf\(scope, visible\)/)
   assert.match(text, /for \(const s of top\) rows\.push\(\.\.\.renderSessionBranch\(s, 0, undefined, linesUp\(top\)\)\)/)
 })
