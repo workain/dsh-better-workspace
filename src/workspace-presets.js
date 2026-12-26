@@ -399,24 +399,25 @@ async function runLegacyImport(ctx, store, options, signal) {
     if (!signal.aborted) warn(options, '[dsh-better-workspace] legacy preset import deferred: workspace registry read failed', error)
     return undefined
   }
-  if (!Array.isArray(workspaces) || workspaces.length === 0) {
-    // A new home has nothing stored either. Then the import is over: at the next start it would take a mode that
-    // somebody chose for their own empty session since then for the mode of the folder.
-    // An old home whose workspaces are not listed yet has stored sessions; it is tried again at the next start.
-    let stored
-    try {
-      stored = await persistence.list({ signal })
-    } catch (error) {
-      if (!signal.aborted) warn(options, '[dsh-better-workspace] legacy preset import deferred: session listing failed', error)
-      return undefined
-    }
-    if (signal.aborted) return undefined
-    if (!Array.isArray(stored) || stored.length > 0) {
-      warn(options, '[dsh-better-workspace] legacy preset import deferred: sessions are stored, but no workspace is listed')
-      return undefined
-    }
+  // The import takes modes from stored sessions only. A new home has none, so the import is over, whatever is listed
+  // and also while the default preset is not known. At the next start it would take a mode that somebody chose for
+  // their own empty session since then for the mode of the folder.
+  let stored
+  try {
+    stored = await persistence.list({ signal })
+  } catch (error) {
+    if (!signal.aborted) warn(options, '[dsh-better-workspace] legacy preset import deferred: session listing failed', error)
+    return undefined
+  }
+  if (signal.aborted) return undefined
+  if (Array.isArray(stored) && stored.length === 0) {
     await store.importLegacy({})
     return 0
+  }
+  if (!Array.isArray(workspaces) || workspaces.length === 0) {
+    // An old home whose workspaces are not listed yet; it is tried again at the next start.
+    warn(options, '[dsh-better-workspace] legacy preset import deferred: sessions are stored, but no workspace is listed')
+    return undefined
   }
   const presets = serviceOf(ctx, 'agentPresets')
   const defaultId = presets && typeof presets.defaultId === 'string' ? presets.defaultId : undefined

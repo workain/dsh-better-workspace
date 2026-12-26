@@ -10,7 +10,7 @@
 
 ## v0.45.0-workain.27 — unreleased
 
-- fix (workain/harness-control#3093): in a new home, the one-time import of folder modes from versions before 0.45 is over at the first start. Before, it was put off until a workspace existed, and the next start took a mode that somebody had chosen for their own empty session for the mode of the whole folder. An old home whose workspaces are not listed yet still has its import put off, and so has one whose sessions cannot be read.
+- fix (workain/harness-control#3093): in a new home, the one-time import of folder modes from versions before 0.45 is over at the first start: without a stored session there is nothing to take over. Before, it could be put off, for example while no workspace existed or the default mode was not known yet, and the next start took a mode that somebody had chosen for their own empty session for the mode of the whole folder. An old home whose workspaces are not listed yet still has its import put off, and so has one whose sessions cannot be listed.
 - fix: if the result of the import cannot be written, the log says so and the next start tries again.
 - test: `tests/legacy-import.mjs`. One test asks the session store of an installed dsh, named by `DSH_INSTALL_DIR`, and is skipped without one.
 
