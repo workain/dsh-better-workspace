@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chunk } from './chunks.mjs'
 
-const { originsOf, nest } = chunk('nesting')
+const { originsOf, shownOriginsOf, blankParentsOf, nest } = chunk('nesting')
 const RANK = { warning: 3, ongoing: 2, done: 1 }
 const options = { stateOf: (row) => row.state || null, rankOf: (state) => RANK[state] || 0 }
 const row = (id, more = {}) => ({ id, ...more })
@@ -58,6 +58,47 @@ test('exactly the data session-messenger writes: a child, an ordinary session, a
   // The repair wrote the row; after a reload the list has the parent.
   byId.cold.projectionValues = { [KEY]: { parentSessionId: 'a', depth: 1 } }
   assert.deepEqual([...originsOf(byId)], [['child', 'a'], ['cold', 'a']])
+})
+
+// harness-control#3069: chats started from a start page. Same shape, other key.
+const both = (messenger, startPage) => ({ projectionValues: {
+  ...(messenger === undefined ? {} : { 'workainSession/origin': messenger }),
+  ...(startPage === undefined ? {} : { 'workainLanding/origin': startPage }),
+} })
+const from = (parentSessionId) => ({ parentSessionId, depth: 1 })
+
+test('start page record: drawn like a child, and the record of session-messenger wins', () => {
+  const byId = { only: both(undefined, from('s')), two: both(from('m'), from('s')), plain: both(null, from('s')), none: both(null, null), odd: both(undefined, from(7)), empty: both(undefined, from('')), bare: {} }
+  assert.deepEqual([...shownOriginsOf(byId)], [['only', 's'], ['two', 'm'], ['plain', 's']])
+  assert.equal(shownOriginsOf({ a: {}, b: both(null, null) }), null)
+})
+
+test('start page record: archiving, restoring and stopping do not see it', () => {
+  assert.equal(originsOf({ only: both(undefined, from('s')) }), null)
+  assert.deepEqual([...originsOf({ two: both(from('m'), from('s')) })], [['two', 'm']])
+})
+
+test('a circle across both records is cut like any other', () => {
+  const byId = { a: both(from('b')), b: both(undefined, from('a')), c: both(undefined, from('a')) }
+  assert.equal(one([row('a'), row('b'), row('c')], Object.fromEntries(shownOriginsOf(byId))), 'a(c) b')
+})
+
+test('blank parents: kept by a child with a row, up through blank ones, never in a circle', () => {
+  const of = (edges, blank, shown) => {
+    const kept = blankParentsOf(edges && links(edges), (id) => blank.includes(id), (id, asParent) => (asParent ? !shown.includes('-' + id) : shown.includes(id)))
+    return kept && [...kept].sort()
+  }
+  assert.equal(of(null, ['p'], []), null)
+  assert.deepEqual(of({ a: 'p', b: 'q' }, ['p', 'q'], ['a']), ['p'])
+  assert.equal(of({ a: 'p' }, ['p'], []), null, 'the child has no row')
+  assert.equal(of({ a: 'p' }, ['p'], ['a', '-p']), null, 'the parent is filtered itself')
+  assert.equal(of({ a: 'p' }, [], ['a']), null, 'a parent that is not blank needs no help')
+  assert.deepEqual(of({ a: 'p', p: 'q' }, ['p', 'q'], ['a']), ['p', 'q'])
+  assert.equal(of({ a: 'p', p: 'a' }, ['p'], ['a']), null)
+})
+
+test('blank parents: without a blank parent no session is asked', () => {
+  blankParentsOf(links({ a: 'p' }), () => false, () => assert.fail('asked'))
 })
 
 test('children go under their parent, in list order, whatever the input order', () => {

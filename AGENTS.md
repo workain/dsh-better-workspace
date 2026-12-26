@@ -45,7 +45,7 @@
 | src/client.js | **功能主入口**。window.__ModuleLoader__.load({ id, factory }) 包装的浏览器插件:sidebar.workspaces 座位(priority -1)+ 官方目录流驱动(startAddFlow)→ plugins.bundle.config 设置座位 + 两层层级树 UI;词典与 CSS 经官方 package-local chunk 按需加载 |
 | src/client.locales.js | 官方 chunk(`chunk:'client.locales.js'`):zh / en / LOCALES 词典,返回 `{ zh, en, LOCALES }`;不是 package entry |
 | src/client.styles.js | 官方 chunk(`chunk:'client.styles.js'`):全量 CSS 文本,返回 `{ CSS_TEXT }` |
-| src/client.nesting.js | 官方 chunk:子会话森林(`workainSession/origin` 投影 → 父子嵌套)的纯函数,无 DOM;测试见 tests/nesting.mjs 与 tests/session-children.mjs |
+| src/client.nesting.js | 官方 chunk:子会话森林(`workainSession/origin` 与 `workainLanding/origin` 投影 → 父子嵌套;后者只用于显示,归档 / 恢复 / 停止只看前者)的纯函数,无 DOM;测试见 tests/nesting.mjs 与 tests/session-children.mjs |
 | src/client.subtree.js | 官方 chunk:连同子会话一起归档 / 恢复 / 停止的流程(无 DOM),以及接管 `uiWorkspace.archiveSession` / `unarchiveSession` 的 `attach()`——官方菜单、行按钮、快捷键与「撤销」都只经过这两个方法;卸载时归还。测试见 tests/session-subtree.mjs |
 | src/index.js | host 半:静态导出 `Config`(四个 volatile 字段,供宿主配置面)+ `apply()` 一行加载日志;不注册任何旧 settings 命名空间 |
 | cordis.patch.yml | dsh plugin add 官方安装通道的挂载声明(insert 一行插件 row) |

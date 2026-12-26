@@ -4,19 +4,35 @@ window.__ModuleLoader__.load({
   factory: () => {
     // Summary projection written by session-messenger: { parentSessionId, depth } | null.
     const ORIGIN_KEY = 'workainSession/origin'
+    // The same shape, written when a person starts a chat from a start page
+    // (harness-control#3069). It says where a row is drawn and nothing else.
+    const START_PAGE_KEY = 'workainLanding/origin'
 
-    /** Child id -> parent id, or null when no session carries the projection. */
-    const originsOf = (byId) => {
+    const readOrigins = (byId, keys) => {
       let origins = null
       for (const id of Object.keys(byId || {})) {
-        const origin = byId[id] && byId[id].projectionValues && byId[id].projectionValues[ORIGIN_KEY]
-        const parent = origin && origin.parentSessionId
-        if (typeof parent !== 'string' || parent === '') continue
-        if (!origins) origins = new Map()
-        origins.set(id, parent)
+        const values = byId[id] && byId[id].projectionValues
+        if (!values) continue
+        for (const key of keys) {
+          const parent = values[key] && values[key].parentSessionId
+          if (typeof parent !== 'string' || parent === '') continue
+          if (!origins) origins = new Map()
+          origins.set(id, parent)
+          break
+        }
       }
       return origins
     }
+
+    /**
+     * Child id -> parent id, or null when no session carries the projection.
+     * Only what session-messenger recorded: archiving, restoring and stopping
+     * a session together with its children go by this one.
+     */
+    const originsOf = (byId) => readOrigins(byId, [ORIGIN_KEY])
+
+    /** The same for drawing the tree: start page children too. The messenger's record wins. */
+    const shownOriginsOf = (byId) => readOrigins(byId, [ORIGIN_KEY, START_PAGE_KEY])
 
     /** Remove every edge that is part of a circle; what hangs off it stays attached. */
     const cutCircles = (up) => {
@@ -33,6 +49,28 @@ window.__ModuleLoader__.load({
         if (onPath.has(id)) for (const member of path.slice(onPath.get(id))) up.delete(member)
         for (const seen of path) settled.add(seen)
       }
+    }
+
+    /**
+     * Blank sessions that keep their row because a child is drawn under them; a
+     * blank session is otherwise only shown while it is open.
+     *
+     * @param origins - child id -> parent id, or null.
+     * @param isBlank - whether this session is still blank.
+     * @param shows - (id, asParent) whether the session has a row that nests;
+     *   `asParent` asks it as if being blank did not matter.
+     * @returns Set of ids, or null when there is none.
+     */
+    const blankParentsOf = (origins, isBlank, shows) => {
+      if (!origins || ![...origins.values()].some(isBlank)) return null
+      const up = new Map(origins)
+      cutCircles(up)
+      const kept = new Set()
+      for (const [id, parent] of up) {
+        if (!isBlank(parent) || !shows(id, false)) continue
+        for (let at = parent; at !== undefined && isBlank(at) && !kept.has(at) && shows(at, true); at = up.get(at)) kept.add(at)
+      }
+      return kept.size > 0 ? kept : null
     }
 
     /**
@@ -118,6 +156,6 @@ window.__ModuleLoader__.load({
       }
       return forest
     }
-    return { ORIGIN_KEY, originsOf, nest }
+    return { ORIGIN_KEY, START_PAGE_KEY, originsOf, shownOriginsOf, blankParentsOf, nest }
   },
 })
