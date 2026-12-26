@@ -19,6 +19,14 @@ const withTree = ({ sessions, ...options }, run) => async () => {
       if (key === 'ungrouped-label' || key.startsWith('folder:')) return [el.querySelector('.bw-row-label').textContent + ' ' + el.querySelector('.bw-row-count').textContent]
       return ['(' + el.textContent + ')']
     }),
+    /** The workspace a session's row stands in: the nearest workspace row above it with a smaller indent. */
+    ownerOf: (id) => {
+      const rows = [...doc.querySelectorAll('[data-row-key]')]
+      const indent = (el) => parseInt(el.style.getPropertyValue('--bw-indent'), 10)
+      const at = rows.indexOf(tree.row(id))
+      const owner = rows.slice(0, at).reverse().find((el) => el.dataset.rowKey.startsWith('ws-') && indent(el) < indent(rows[at]))
+      return owner && owner.dataset.rowKey.slice(3)
+    },
     block: (key) => doc.querySelector(`[data-row-key="${key}"]`),
     set: (change) => tree.act(() => tree.lists.workspaces.set({ ...tree.lists.workspaces.getSnapshot(), ...change })),
   })
@@ -48,9 +56,8 @@ test('a session its workspace does not list yet stands in the nearest workspace 
 }, async (tree) => {
   const shown = tree.shown()
   assert.deepEqual(shown.slice(-2), ['one-more 1', '- like'], 'a name that only begins alike is another folder')
-  const under = (name) => { const rest = shown.slice(shown.indexOf(name) + 1); const end = rest.findIndex((r) => !r.startsWith('- ')); return rest.slice(0, end < 0 ? undefined : end) }
-  assert.deepEqual(under('x'), ['- inner'])
-  assert.deepEqual([...shown].filter((r) => ['- new', '- deep', '- a'].includes(r)), ['- new', '- deep', '- a'])
+  assert.deepEqual(['new', 'deep', 'inner', 'a'].map(tree.ownerOf), ['one', 'one', 'x', 'one'])
+  assert.deepEqual(shown.filter((r) => ['- new', '- deep', '- a'].includes(r)), ['- new', '- deep', '- a'], 'what is not listed yet comes first')
 }))
 
 test('a workspace that lists a session keeps it, wherever its folder is', withTree({
