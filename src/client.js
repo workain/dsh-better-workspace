@@ -453,10 +453,12 @@ window.__ModuleLoader__.load({
      * New Session of the current selection, and archived rows follow the
      * archived filter — 'default' hides them, 'show' mixes them into their
      * kept slots, 'only' restricts the view to them.
+     * `asParent` (harness-control#3069): a child is drawn under this session,
+     * so being blank does not hide it. The archived list ('only') does not nest.
      */
-    const sessionVisible = (summary, current, archivedSet, archivedFilter) => {
+    const sessionVisible = (summary, current, archivedSet, archivedFilter, asParent) => {
       if (!summary || summary.origin === 'subagent') return false
-      if (summary.blank && summary.id !== current) return false
+      if (summary.blank && summary.id !== current && !(asParent && archivedFilter !== 'only')) return false
       const archived = archivedSet && archivedSet.has(summary.id)
       if (archivedFilter === 'show') return true
       if (archivedFilter === 'only') return !!archived
@@ -4584,7 +4586,7 @@ window.__ModuleLoader__.load({
       )
       // Who started whom (harness-control#2855); null while no session says so,
       // and then nothing below takes part.
-      const origins = React.useMemo(() => nestingFeature.originsOf(list ? list.byId : null), [list ? list.byId : null])
+      const origins = React.useMemo(() => nestingFeature.shownOriginsOf(list ? list.byId : null), [list ? list.byId : null])
 
       /* ------------- auto appearance for new items (v0.24.0) -------------- */
       // One mount-scoped ledger of what has already been accounted for, so an
@@ -5074,6 +5076,46 @@ window.__ModuleLoader__.load({
         return String(kind)
       }
 
+      const sessionRowOf = (id, summary) => {
+        const st = statusOf(id)
+        return {
+          id,
+          title: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
+          leaf: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
+          blank: !!summary.blank,
+          running: (st && st.running !== undefined ? st.running : summary.running) === true,
+          completed: summary.completed === true || (st && st.completionUnread === true),
+          subagents: subCounts.get(id) || 0,
+          updatedAt: summary.updatedAt || 0,
+          pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
+          pinned: pinnedSet.has(id) && !archivedSet.has(id),
+          archived: archivedSet.has(id),
+          allowGroups: groupsAllowedFor(summary),
+        }
+      }
+
+      // Blank sessions with a child under them (harness-control#3069), found
+      // once per render: the rows below only look their own id up.
+      let filterOfSession = null
+      const blankParents = nestingFeature.blankParentsOf(
+        origins,
+        (id) => !!(list.byId[id] && list.byId[id].blank),
+        (id, asParent) => {
+          if (!filterOfSession) {
+            filterOfSession = new Map()
+            for (const workspace of items || []) for (const own of workspace.sessionIds || []) filterOfSession.set(own, effectiveArchivedFilterOf(workspace))
+          }
+          const filter = filterOfSession.get(id) || archivedFilter
+          const summary = list.byId[id]
+          if (filter === 'only' || !sessionVisible(summary, currentId, archivedSet, filter, asParent)) return false
+          if (asParent) return true
+          // A pinned child has its row in the pinned block, not under its parent.
+          const row = sessionRowOf(id, summary)
+          return !row.pinned && filterSessionsByAge([row], sessionAgeDays, currentId, normalizedQuery !== '').length > 0
+        },
+      )
+      const keptAsParent = (id) => blankParents !== null && blankParents.has(id)
+
       const accounted = new Set()
       for (const workspace of items || []) for (const id of workspace.sessionIds || []) accounted.add(id)
       // harness-control#2749: "Ungrouped" is a CLAIM -- that no workspace owns
@@ -5091,22 +5133,8 @@ window.__ModuleLoader__.load({
       if (!workspacesUnknown && list && Array.isArray(list.ids)) {
         for (const id of list.ids) {
           const summary = list.byId[id]
-          if (accounted.has(id) || !sessionVisible(summary, currentId, archivedSet, archivedFilter)) continue
-          const st = statusOf(id)
-          ungrouped.push({
-            id,
-            title: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
-            leaf: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
-            blank: !!summary.blank,
-            running: (st && st.running !== undefined ? st.running : summary.running) === true,
-            completed: summary.completed === true || (st && st.completionUnread === true),
-            subagents: subCounts.get(id) || 0,
-            updatedAt: summary.updatedAt || 0,
-            pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
-            pinned: pinnedSet.has(id) && !archivedSet.has(id),
-            archived: archivedSet.has(id),
-            allowGroups: groupsAllowedFor(summary),
-          })
+          if (accounted.has(id) || !sessionVisible(summary, currentId, archivedSet, archivedFilter, keptAsParent(id))) continue
+          ungrouped.push(sessionRowOf(id, summary))
         }
         ungrouped.sort((a, b) => b.updatedAt - a.updatedAt)
         pinnedPartitionInPlace(ungrouped)
@@ -5196,22 +5224,8 @@ window.__ModuleLoader__.load({
         const filter = effectiveArchivedFilterOf(workspace)
         for (const id of workspace.sessionIds || []) {
           const summary = list && list.byId ? list.byId[id] : undefined
-          if (!sessionVisible(summary, currentId, archivedSet, filter)) continue
-          const st = statusOf(id)
-          rows.push({
-            id,
-            title: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
-            leaf: rowTitleOf(id, summary, prefsMap.graftTitlePrefix !== false),
-            blank: !!summary.blank,
-            running: (st && st.running !== undefined ? st.running : summary.running) === true,
-            completed: summary.completed === true || (st && st.completionUnread === true),
-            subagents: subCounts.get(id) || 0,
-            updatedAt: summary.updatedAt || 0,
-            pending: visiblePendingKind(st && st.pendingInteraction && st.pendingInteraction.kind),
-            pinned: pinnedSet.has(id) && !archivedSet.has(id),
-            archived: archivedSet.has(id),
-            allowGroups: groupsAllowedFor(summary),
-          })
+          if (!sessionVisible(summary, currentId, archivedSet, filter, keptAsParent(id))) continue
+          rows.push(sessionRowOf(id, summary))
         }
         // Browser-local reorder fallback: used only when the injected
         // WorkspaceService has no insertSessionBefore. The local flat order wins

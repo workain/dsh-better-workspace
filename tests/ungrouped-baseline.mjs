@@ -35,8 +35,7 @@ const loadUngrouped = () => {
   // Every free name the block reads, supplied as a parameter.
   return new Function(
     'items', 'list', 'phase', 'workspaceStreamState', 'currentId', 'archivedSet', 'archivedFilter',
-    'prefsMap', 'subCounts', 'pinnedSet', 'sessionVisible', 'statusOf', 'rowTitleOf',
-    'visiblePendingKind', 'groupsAllowedFor', 'pinnedPartitionInPlace',
+    'sessionVisible', 'keptAsParent', 'sessionRowOf', 'pinnedPartitionInPlace',
     body,
   )
 }
@@ -53,8 +52,7 @@ const run = ({ items, phase, state }) => {
   }
   const rows = loadUngrouped()(
     items, list, phase, state, null, new Set(), 'default',
-    {}, new Map(), new Set(), () => true, () => null, (id) => id,
-    () => null, () => true, () => {},
+    () => true, () => false, (id, { updatedAt }) => ({ id, updatedAt }), () => {},
   )
   return rows.map((r) => r.id)
 }

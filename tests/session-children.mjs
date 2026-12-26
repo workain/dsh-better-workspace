@@ -606,3 +606,60 @@ test('the open grandchild marks its closed parents', withTree({ sessions: TWO().
   assert.ok(tree.toggle('p').classList.contains('bw-kids-arrow-current'))
   await tree.open('p'); assert.ok(tree.toggle('c').classList.contains('bw-kids-arrow-current'))
 }))
+
+/* ---------------- chats started from a start page (#3069) ---------------- */
+
+const started = (id, parent, more = {}) => {
+  const made = session(id, undefined, more)
+  return { ...made, projectionValues: { ...made.projectionValues, 'workainLanding/origin': { parentSessionId: parent, depth: 1 } } }
+}
+const BLANK = { blank: true }
+
+test('start page: a blank parent stays under its visible child, and one without children does not', withTree({
+  sessions: [session('start', undefined, BLANK), started('a', 'start'), started('b', 'start'), session('empty', undefined, BLANK), session('x')],
+}, async (tree) => {
+  assert.deepEqual(tree.shown(), ['start', 'x'])
+  assert.equal(tree.number('start').textContent, '2')
+  await tree.open('start')
+  assert.deepEqual(tree.shown(), ['start', '.a', '.b', 'x'])
+  await tree.fire(tree.row('start'), 'click')
+  assert.ok(tree.calls.includes('open:start'), 'the row opens the start page again')
+}))
+
+test('start page: archived children keep a blank parent only where archived rows are shown', withTree({
+  sessions: [session('start', undefined, BLANK), started('a', 'start'), session('x')], workspaces: { archivedSessionIds: ['a'] },
+}, async (tree) => {
+  assert.deepEqual(tree.shown(), ['x'])
+  await tree.act(() => tree.actions.setArchivedFilter('show'))
+  assert.deepEqual(tree.shown(), ['start', 'x'])
+  await tree.act(() => tree.actions.setArchivedFilter('only'))
+  assert.deepEqual(tree.shown(), ['a'])
+}))
+
+test('start page: the archive filter still hides the parent', withTree({
+  sessions: [session('start', undefined, BLANK), started('a', 'start')], workspaces: { archivedSessionIds: ['start'] },
+}, async (tree) => {
+  assert.deepEqual(tree.shown(), ['a'])
+}))
+
+test('start page: a child this person does not get, a pinned and an old one leave no empty row', withTree({
+  // The Host leaves out what a person may not see: 'secret' is in no list.
+  sessions: [
+    session('s1', undefined, BLANK), session('s2', undefined, BLANK), started('pin', 's2', { updatedAt: Date.now() }),
+    session('s3', undefined, BLANK), started('old', 's3'),
+  ],
+  spaces: { W: ['s1', 'secret', 's2', 'pin', 's3', 'old'] }, workspaces: { pinnedSessionIds: ['pin'] },
+}, async (tree) => {
+  // Blank rows stand before the pinned block, as always.
+  assert.deepEqual(tree.shown(), ['s3', 'pin'])
+  await tree.act(() => tree.actions.setPref('sessionAgeDays', 7))
+  assert.deepEqual(tree.shown(), ['pin'])
+}))
+
+test('start page: a child in another workspace keeps the blank parent, here and in the ungrouped list', withTree({
+  sessions: [session('start', undefined, BLANK), started('far', 'start'), session('loose', undefined, BLANK), started('kid', 'loose')],
+  spaces: { W: ['start'], V: ['far'] },
+}, async (tree) => {
+  assert.equal(tree.number('start').textContent, '1')
+  assert.equal(tree.number('loose').textContent, '1')
+}))
