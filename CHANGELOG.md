@@ -5,8 +5,9 @@
 
 ## v0.45.0-workain.28 — unreleased
 
-- fix (workain/harness-control#3084): in a folder with its own mode, "New session" brings a person back to their own empty session, with the text they have not sent, also after they chose another mode for it. If an administrator changes the folder's mode, an untouched empty session moves to the new one and keeps its text. This needs a dsh that knows `agentPresetIsDefault`; with an older one nothing changes. The plugin sets this mark when it fills in the preset of the workspace.
+- fix (workain/harness-control#3084): in a folder with its own mode, "New session" brings a person back to their own empty session, with the text they have not sent, also after they chose another mode for it. If an administrator changes the folder's mode, an untouched empty session moves to the new one and keeps its text. This needs a dsh that knows `agentPresetIsDefault`. The plugin sets this mark when it fills in the preset of the workspace.
 - Known: an empty session that was created in the folder's mode before this update keeps its mode, and its text, when an administrator changes the folder's mode. dsh cannot tell whether somebody chose that mode.
+- feat (workain/harness-control#3069): chats started from a start page are drawn under it (projection `workainLanding/origin`); a blank session with a visible child keeps its row. Archiving, restoring and stopping with children are unchanged: a start page chat is archived alone.
 
 ## v0.45.0-workain.27 — unreleased
 

@@ -215,7 +215,6 @@ function installOn(ctx, getOverrides, options) {
         if (effective === undefined) return await original(request)
         try {
           // The mark tells dsh that nobody asked for this preset, so an empty session keeps the one a person chose.
-          // A dsh that does not know the mark ignores it.
           return await original({ ...request, agentPreset: effective, agentPresetIsDefault: true })
         } catch (error) {
           if (!isPresetResolutionError(error)) throw error
