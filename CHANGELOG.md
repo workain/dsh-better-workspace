@@ -3,6 +3,12 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.27 — unreleased
+
+- fix (workain/harness-control#3093): in a new home, the one-time import of folder modes from versions before 0.45 is over at the first start: without a stored session there is nothing to take over. Before, it could be put off, for example while no workspace existed or the default mode was not known yet, and the next start took a mode that somebody had chosen for their own empty session for the mode of the whole folder. An old home whose workspaces are not listed yet still has its import put off, and so has one whose sessions cannot be listed.
+- fix: if the result of the import cannot be written, the log says so and the next start tries again.
+- test: `tests/legacy-import.mjs`. One test asks the session store of an installed dsh, named by `DSH_INSTALL_DIR`, and is skipped without one.
+
 ## v0.45.0-workain.26 — 2026-12-25
 
 - fix: session creation keeps the caller. The plugin fills in the preset of the workspace when a session is created. It now passes the call on with the receiver it came with, in every branch and in the second try after a preset that is gone, so dsh knows who asked. Nothing changes in which preset a new session gets.
