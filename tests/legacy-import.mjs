@@ -60,6 +60,27 @@ test('a new home is recognized before the default mode is known', async t => {
   assert.equal((await own.start()).open, false)
 })
 
+test('a new home whose folders are listed at the first start: over, also before the default mode is known', async t => {
+  const own = home(t)
+  own.defaultId = undefined
+  own.workspaces.push({ id: 'w1', path: '/work', sessionIds: [] })
+  assert.deepEqual(await own.start(), { modes: {}, open: false, warnings: [] })
+  own.defaultId = 'standard'
+  own.addBlank('s1', 'accountant')
+  assert.deepEqual(await own.start(), { modes: {}, open: false, warnings: [] }, 'the folder gets no mode')
+})
+
+test('an old home before the default mode is known: tried again at the next start', async t => {
+  const own = home(t)
+  own.addBlank('s1', 'accountant')
+  own.defaultId = undefined
+  const first = await own.start()
+  assert.deepEqual([first.modes, first.open], [{}, true])
+  assert.match(first.warnings.join(), /default preset unavailable/)
+  own.defaultId = 'standard'
+  assert.deepEqual(await own.start(), { modes: { w1: 'accountant' }, open: false, warnings: [] })
+})
+
 test('an old home: the modes are taken over once', async t => {
   const own = home(t)
   own.addBlank('s1', 'accountant')
