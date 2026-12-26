@@ -3,7 +3,7 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
-## Unreleased
+## v0.45.0-workain.29 — unreleased
 
 - fix (workain/harness-control#2749): a session is drawn under its folder even when no workspace lists it. It stands in the nearest workspace at or above its folder. If the list has no such workspace, it stands under a plain row with the folder's name. "Ungrouped" holds only sessions without a folder.
 - fix: until the first workspace list has arrived, the tree says "Loading folders…". After 35 seconds, or at once when the stream failed, it shows the sessions with a message and a button that reloads the page. A list that arrives later corrects the tree without a reload.

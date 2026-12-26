@@ -110,3 +110,15 @@ test('a short loss of the connection keeps the last list without a message', wit
 }, async (tree) => {
   assert.deepEqual(tree.shown(), ['one', '- a', 'two', '- b'])
 }))
+
+// For a security reader: the grouping is made of what this page already has. It adds no session and no name of its own.
+test('only sessions the page was given are drawn, and only their own folders are named', withTree({
+  sessions: [session('mine', '/r/one/sub'), session('also', '/r/two'), session('old', '/r/old')],
+  workspaces: { items: [work('one', '/r/one', ['withheld'])], archivedSessionIds: ['old'] },
+}, async (tree) => {
+  assert.deepEqual(tree.shown(), ['one', '- mine', 'two 1', '- also'], 'an id without a session is no row; an archived session brings no folder')
+  const { byId } = tree.lists.sessions.getSnapshot()
+  await tree.act(() => tree.lists.sessions.set({ ...tree.lists.sessions.getSnapshot(), ids: ['mine'], byId: { mine: byId.mine } }))
+  assert.deepEqual(tree.shown(), ['one', '- mine'])
+  assert.ok(!tree.window.document.body.innerHTML.includes('/r/two'), 'a session taken away takes its folder with it')
+}))
