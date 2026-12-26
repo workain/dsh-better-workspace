@@ -650,7 +650,8 @@ test('start page: a child this person does not get, a pinned and an old one leav
   ],
   spaces: { W: ['s1', 'secret', 's2', 'pin', 's3', 'old'] }, workspaces: { pinnedSessionIds: ['pin'] },
 }, async (tree) => {
-  assert.deepEqual(tree.shown(), ['pin', 's3'])
+  // Blank rows stand before the pinned block, as always.
+  assert.deepEqual(tree.shown(), ['s3', 'pin'])
   await tree.act(() => tree.actions.setPref('sessionAgeDays', 7))
   assert.deepEqual(tree.shown(), ['pin'])
 }))

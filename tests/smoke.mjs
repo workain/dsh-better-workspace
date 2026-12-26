@@ -272,9 +272,11 @@ test('v0.39.2: host title provenance, not title text, decides grouping (issue #1
   assert.match(text, /const titleSourceOf = \(summary\) => \{/)
   assert.match(text, /const groupsAllowedFor = \(summary\) => \{/)
   assert.match(text, /source === undefined \|\| source === 'user'/)
-  // Both row families (ungrouped and inside a workspace) carry the decision.
-  assert.equal((text.match(/allowGroups: groupsAllowedFor\(summary\)/g) || []).length, 3,
-    'ungrouped, workspace and manager-scope session rows carry provenance')
+  // Both row families (ungrouped and inside a workspace) are built by sessionRowOf and carry the decision.
+  assert.equal((text.match(/allowGroups: groupsAllowedFor\(summary\)/g) || []).length, 2,
+    'the shared session row and the manager-scope row carry provenance')
+  assert.match(text, /ungrouped\.push\(sessionRowOf\(id, summary\)\)/)
+  assert.match(text, /rows\.push\(sessionRowOf\(id, summary\)\)/)
   assert.match(text, /splitTitleSegs\(row\.title, row\.allowGroups !== false\)/)
   assert.match(text, /if \(session\.allowGroups === false\) continue/,
     'opaque titles are not offered as group suggestions')
@@ -1854,7 +1856,7 @@ test('per-workspace archived filter overrides the global one (v0.40.0)', () => {
   // Every session consumer goes through sessionsOf, so the row list, counts,
   // search, drag anchors and flat view inherit the workspace override.
   assert.match(text, /const filter = effectiveArchivedFilterOf\(workspace\)/)
-  assert.match(text, /sessionVisible\(summary, currentId, archivedSet, filter\)/)
+  assert.match(text, /sessionVisible\(summary, currentId, archivedSet, filter, keptAsParent\(id\)\)/)
   // An empty workspace whose own mode is "only archived" must survive: its
   // row carries the only menu that can switch it back to follow-global.
   assert.match(text, /return workspaceArchivedFilterOf\(workspace\.workspaceId\) === 'only'/)
