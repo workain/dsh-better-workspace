@@ -5,6 +5,25 @@ window.__ModuleLoader__.load({
     const React = require('react'), E = React.createElement
     const ui = require('@deepseek-ai/dsh-client-ui-primitives')
     const EMPTY = Object.freeze({ status: 'unavailable', writable: false })
+    // The managing session is off for now (operator, 2026-12-28): no menu item, and a click on a workspace
+    // name opens no picker and no assigned session. The code and the stored assignments stay.
+    const MANAGER_SHOWN = false
+    // The start page of the organization belongs to another plugin, which offers no call for it: it takes the
+    // click on the product's name in the corner. Without a page for this person that click would go on to
+    // dsh's own corner, which starts a new chat for an administrator, so ask first.
+    const openStartPage = async (doc, request, MouseEventType) => {
+      const name = doc.querySelector('[data-slot="sidebar.brand.name"]')
+      const organization = doc.getElementById('__hc_door_id')?.getAttribute('data-hc-ws')
+      if (!name || !/^\d+$/.test(organization || '')) return false
+      try {
+        const response = await request(new URL('/_frontdoor/hc/api/org/landing', doc.baseURI).href, {
+          credentials: 'same-origin',
+          headers: { accept: 'application/json', 'X-Workain-Expected-Workspace': organization },
+        })
+        if (!response.ok || !(await response.json())?.landing) return false
+      } catch { return false }
+      return !name.dispatchEvent(new MouseEventType('click', { bubbles: true, cancelable: true }))
+    }
     const resolve = (workspace, id, byId, archived) => {
       if (!id) return { reason: 'unassigned' }
       const s = byId && byId[id]
@@ -68,6 +87,6 @@ window.__ModuleLoader__.load({
           E('button', { type: 'button', disabled: busy, onClick: onClose }, t('cancel')),
           E('button', { type: 'button', disabled: busy || revision === undefined || snapshot.status !== 'ready' || !snapshot.writable, onClick: save }, t('confirm')))))
     }
-    return { resolve, createBindingStore, Picker }
+    return { managerShown: MANAGER_SHOWN, openStartPage, resolve, createBindingStore, Picker }
   },
 })

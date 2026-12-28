@@ -7463,6 +7463,15 @@ window.__ModuleLoader__.load({
           sessionsOpen: searching ? true : sessionsOpenOf(workspace.workspaceId),
           currentInside: wsHasCurrent(workspace),
           onOpenService: async () => {
+            if (!serviceFeature.managerShown) {
+              // No start page here: the name opens and closes the workspace, so that the click is not dead.
+              if (!await serviceFeature.openStartPage(document, (url, init) => fetch(url, init), MouseEvent) && !searching) {
+                const open = sessionsOpenOf(workspace.workspaceId)
+                if (open) clearBranchSessionLimits(workspace)
+                actions.setSessionsExpanded(workspace.workspaceId, !open)
+              }
+              return
+            }
             if (phase !== 'ready' || !list || list.phase !== 'ready') { setErrorText(t('service.loading')); return }
             const target = serviceFeature.resolve(workspace, serviceBindings[workspace.workspaceId], list && list.byId, archivedSet)
             if (!target.id) { setDialog({ kind: 'service-binding', workspace }); return }
@@ -7780,7 +7789,7 @@ window.__ModuleLoader__.load({
           }] : []),
           { type: 'separator', id: 'bw-sep' },
           ...(canStopWithChildren(payload.id) ? [{ id: 'stop-children', label: t('children.stop') }] : []),
-          { id: 'service-binding', label: t('service.choose') },
+          ...(serviceFeature.managerShown ? [{ id: 'service-binding', label: t('service.choose') }] : []),
           selectItem,
           ...sessionUngroupItems,
           ...sgroupItems,
@@ -8032,7 +8041,7 @@ window.__ModuleLoader__.load({
         ]
         if (ctx.kind === 'workspace') return [
           ...objectSettingsEntries(ctx.kind, ctx.payload),
-          { id: 'service-binding', label: t('service.choose') },
+          ...(serviceFeature.managerShown ? [{ id: 'service-binding', label: t('service.choose') }] : []),
           ...boardActions(ctx.payload.workspaceId),
           { id: 'rename', label: ot ? ot('rename') : t('menu.rename'), icon: icon('IconEditOutline16', 16) },
           { id: 'delete', label: ot ? ot('delete.workspace') : t('menu.delete'), icon: icon('IconTrashOutline16', 16), danger: true },
@@ -8054,9 +8063,9 @@ window.__ModuleLoader__.load({
         }
         return [
           ...objectSettingsEntries(ctx.kind, ctx.payload),
-          ...(bindingStore.getSnapshot().value?.serviceSessions?.['group:' + ctx.payload.workspaceId + ':' + ctx.payload.path]
+          ...(serviceFeature.managerShown && bindingStore.getSnapshot().value?.serviceSessions?.['group:' + ctx.payload.workspaceId + ':' + ctx.payload.path]
             ? [{ id: 'open-manager', label: t('service.open') }] : []),
-          { id: 'service-binding', label: t('service.choose') },
+          ...(serviceFeature.managerShown ? [{ id: 'service-binding', label: t('service.choose') }] : []),
           { id: 'new-group-session', label: t('group.newSession'), icon: icon('IconPlusOutlineRegular', 16) },
           { id: 'new-subgroup', label: t('group.newSubgroup'), icon: icon('IconFolderOpenOutline16', 16) },
           { type: 'separator', id: 'bw-group-sep' },
@@ -9129,8 +9138,8 @@ window.__ModuleLoader__.load({
             const bridge = menuBridge
             if (!bridge) return []
             const title = String((target && target.displayTitle) || '')
-            const actions = [{ id: 'bw-service-binding', label: bridge.label('service.choose'),
-              run: () => bridge.serviceBinding('session', target.sessionId) }]
+            const actions = serviceFeature.managerShown ? [{ id: 'bw-service-binding', label: bridge.label('service.choose'),
+              run: () => bridge.serviceBinding('session', target.sessionId) }] : []
             if (bridge.slashes && bridge.slashes.session) {
               actions.push({
                 id: 'bw-move-group',
@@ -9180,8 +9189,8 @@ window.__ModuleLoader__.load({
             if (!bridge) return []
             const title = String((target && target.displayTitle) || '')
             const payload = { workspaceId: target.workspaceId, path: target.path, title, leaf: title }
-            const actions = [{ id: 'bw-service-binding', label: bridge.label('service.choose'),
-              run: () => bridge.serviceBinding('workspace', target.workspaceId) },
+            const actions = [...(serviceFeature.managerShown ? [{ id: 'bw-service-binding', label: bridge.label('service.choose'),
+              run: () => bridge.serviceBinding('workspace', target.workspaceId) }] : []),
               ...bridge.boardActions(target.workspaceId)]
             if (bridge.slashes && bridge.slashes.workspace) {
               actions.push({

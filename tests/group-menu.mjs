@@ -20,7 +20,7 @@ function fixture() {
     ...h, items: [workspace], mutationState: { current: { items: [workspace], list: { byId }, archivedSessionIds: [] } },
     list: { byId }, sessFolders: {}, archivedSet: new Set(),
     bindingStore: { getSnapshot: () => ({ value: { serviceSessions: bindings } }) },
-    serviceFeature: chunk('service'), rowTitleOf: (_id, summary) => summary.title,
+    serviceFeature: { ...chunk('service'), managerShown: true }, rowTitleOf: (_id, summary) => summary.title,
     readTitles: async (_workspaceId, ids) => ids.map(id => ({ id, title: byId[id].title, sourceKind: 'user', eligible: true })),
     open: id => calls.push(['open', id]), setErrorText: error => errors.push(error),
     setDialog: dialog => dialogs.push(dialog), t: key => key, icon: () => null,
@@ -114,4 +114,16 @@ test('local menu uses installed Menu anchorPoint and focus contract, not obsolet
   assert.deepEqual(plain(props.anchorPoint), { x: 17, y: 23 })
   assert.equal(props.contextual, true); assert.equal(props.autoFocus, true)
   assert.equal(props.returnFocus(), trigger); assert.equal(props.getAnchorRect, undefined)
+})
+
+test('the managing session is hidden: the group menu offers neither opening nor choosing one, assignments stay', () => {
+  const { box, bindings } = fixture()
+  box.serviceFeature = chunk('service'); box.ctx = target
+  assert.equal(box.serviceFeature.managerShown, false)
+  const ids = Array.from(box.menu(), item => item.id)
+  assert.ok(!ids.includes('open-manager') && !ids.includes('service-binding'))
+  assert.ok(ids.includes('move-group') && ids.includes('new-group-session'))
+  box.ctx = { kind: 'workspace', payload: { workspaceId: 'w' } }
+  assert.ok(!Array.from(box.menu(), item => item.id).includes('service-binding'))
+  assert.equal(bindings['group:w:a'], 'm')
 })
