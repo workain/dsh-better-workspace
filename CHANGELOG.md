@@ -3,6 +3,12 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.30 — unreleased
+
+- change (workain/harness-control#3278): the managing session is hidden for now: no «Управляющая сессия…» in any menu, and a click on a workspace name opens no picker and no assigned session. The code and the stored assignments stay.
+- change: a click on a workspace name opens the organization's start page (one per organization; per-workspace pages are workain/harness-control#3278). Where this person has no start page, it opens and closes the workspace. The arrow, rename on double click and the keyboard work as before.
+- Based on v0.45.0-workain.28; `.29` is the number of the open pull request #21.
+
 ## v0.45.0-workain.28 — unreleased
 
 - fix (workain/harness-control#3084): in a folder with its own mode, "New session" brings a person back to their own empty session, with the text they have not sent, also after they chose another mode for it. If an administrator changes the folder's mode, an untouched empty session moves to the new one and keeps its text. The plugin sets this mark when it fills in the preset of the workspace.
