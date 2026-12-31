@@ -7465,7 +7465,7 @@ window.__ModuleLoader__.load({
           onOpenService: async () => {
             if (!serviceFeature.managerShown) {
               // No start page here: the name opens and closes the workspace, so that the click is not dead.
-              if (!await serviceFeature.openStartPage(document, (url, init) => fetch(url, init), MouseEvent) && !searching) {
+              if (!await serviceFeature.openStartPage(document, (url, init) => fetch(url, init), MouseEvent, workspace.workspaceId) && !searching) {
                 const open = sessionsOpenOf(workspace.workspaceId)
                 if (open) clearBranchSessionLimits(workspace)
                 actions.setSessionsExpanded(workspace.workspaceId, !open)
