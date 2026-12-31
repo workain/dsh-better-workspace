@@ -11,7 +11,8 @@ window.__ModuleLoader__.load({
     // The start page of the organization belongs to another plugin, which offers no call for it: it takes the
     // click on the product's name in the corner. Without a page for this person that click would go on to
     // dsh's own corner, which starts a new chat for an administrator, so ask first.
-    const openStartPage = async (doc, request, MouseEventType) => {
+    // A start page plugin that knows pages of folders takes the event below instead, for this workspace.
+    const openStartPage = async (doc, request, MouseEventType, workspaceId) => {
       const name = doc.querySelector('[data-slot="sidebar.brand.name"]')
       const organization = doc.getElementById('__hc_door_id')?.getAttribute('data-hc-ws')
       if (!name || !/^\d+$/.test(organization || '')) return false
@@ -22,6 +23,8 @@ window.__ModuleLoader__.load({
         })
         if (!response.ok || !(await response.json())?.landing) return false
       } catch { return false }
+      const asked = new doc.defaultView.CustomEvent('workain:start-page', { cancelable: true, detail: { workspaceId } })
+      if (!doc.dispatchEvent(asked)) return true
       return !name.dispatchEvent(new MouseEventType('click', { bubbles: true, cancelable: true }))
     }
     const resolve = (workspace, id, byId, archived) => {

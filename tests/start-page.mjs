@@ -19,7 +19,7 @@ function corner(win, takes = true) {
   win.document.addEventListener('click', event => { clicks.push(event.target.textContent); if (takes) event.preventDefault() }, true)
   return clicks
 }
-const open = (win, request) => feature().openStartPage(win.document, request, win.MouseEvent)
+const open = (win, request, id = 'w1') => feature().openStartPage(win.document, request, win.MouseEvent, id)
 
 test('with a start page the click goes to the corner, and the page takes it', async () => {
   const win = page(), clicks = corner(win), asked = []
@@ -40,4 +40,11 @@ test('without a start page nothing is clicked: dsh\'s corner would start a chat'
 test('a click that nobody takes is not reported as opened', async () => {
   const win = page(); corner(win, false)
   assert.equal(await open(win, answer({ landing: {} })), false)
+})
+test('a start page that knows folders takes the workspace, and the corner is not clicked', async () => {
+  const win = page(), clicks = corner(win), asked = []
+  win.document.addEventListener('workain:start-page', event => { asked.push(event.detail.workspaceId); event.preventDefault() })
+  assert.equal(await open(win, answer({ landing: {} }), 'w7'), true)
+  assert.deepEqual(asked, ['w7'])
+  assert.deepEqual(clicks, [])
 })
