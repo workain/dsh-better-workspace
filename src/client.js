@@ -8823,7 +8823,16 @@ window.__ModuleLoader__.load({
       return face
     }
 
+    // Every file apply() takes through require.async.
+    const CLIENT_FILES = ['locales', 'styles', 'operations', 'service', 'recovery', 'batch-ui', 'plans', 'nesting',
+      'subtree', 'board', 'titles', 'group-create', 'group-picker'].map(name => './client.' + name + '.js')
+
     async function apply(ctx) {
+      // Ask for every package-local file at once: one after another they cost a
+      // round trip each, seconds on a slow network. The awaits below take the
+      // same downloads, in the same order as before, and report a failure.
+      for (const file of CLIENT_FILES) require.async(file).catch(() => {})
+
       // Both faces ship as official package-local chunks (client.*.js), fetched
       // on demand through require.async. Each failure is local: the plugin keeps
       // every seat but that face renders unstyled / falls back to raw keys.
