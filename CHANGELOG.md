@@ -3,6 +3,10 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.32 — unreleased
+
+- perf (workain/harness-control#3562): the 13 client files are requested at once instead of one after another. At 300 ms round trip and 1 Mbit/s they took 8.5 s, now 1.7 s. Nothing else changes.
+
 ## v0.45.0-workain.31 — unreleased
 
 - change (workain/harness-control#3278): a click on a workspace name asks the start page plugin for that workspace's page (document event `workain:start-page`, `{ workspaceId }`; `@workain/dsh-landing` 0.8.0). With an older plugin it opens the organization's page as before.

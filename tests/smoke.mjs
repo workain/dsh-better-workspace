@@ -95,6 +95,19 @@ test('client half is a __ModuleLoader__ bundle with baseline requires only', () 
   assert.ok(requires.length > 0, 'expected at least one require')
 })
 
+test('client half asks for all its package-local files at once', async () => {
+  const entry = read('src/client.js')
+  const awaited = [...entry.matchAll(/await require\.async\('(\.\/client\.[a-z-]+\.js)'\)/g)].map(match => match[1])
+  assert.ok(awaited.length > 1)
+  let plugin
+  const asked = []
+  const require = () => ({ Component: class {}, createElement: () => {} })
+  require.async = (file) => { asked.push(file); return new Promise(() => {}) } // the network has not answered yet
+  new Function('window', entry)({ __ModuleLoader__: { load: ({ factory }) => { plugin = factory(require) } } })
+  plugin.apply({})
+  assert.deepEqual([...new Set(asked)].sort(), awaited.sort())
+})
+
 test('client half loads dictionaries and styles as official package-local chunks', () => {
   const entry = read('src/client.js')
   // The entry keeps the one __ModuleLoader__.load; each face is fetched on
