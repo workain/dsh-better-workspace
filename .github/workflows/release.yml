@@ -1,0 +1,40 @@
+# A tag `v<version>` on a commit of main makes a GitHub release with the npm package, its sha256 and nothing
+# else. It publishes nothing to npm: a release made with the workflow's own token does not start npm-publish.yml.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Check the tag, pack, publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          [ "$TAG" = "v$version" ] || { echo "tag $TAG, but package.json is at $version" >&2; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "$TAG is not on main" >&2; exit 1; }
+          mkdir "$RUNNER_TEMP/out"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          for tgz in *.tgz; do sha256sum "$tgz" > "$tgz.sha256"; done
+          cat ./*.sha256
+          gh release create "$TAG" ./*.tgz ./*.sha256 --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --notes "Commit $(git -C "$GITHUB_WORKSPACE" rev-parse HEAD). sha256 $(cut -d' ' -f1 ./*.sha256)"
