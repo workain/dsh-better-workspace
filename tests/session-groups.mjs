@@ -371,5 +371,5 @@ test('v0.44.0: a batch pick answers in the flat view too (selection scope is not
   // Ungrouped rows have no workspace at all — a session group is a title prefix
   // INSIDE a workspace tree, so there is nothing there to file them into.
   assert.match(text, /const top = nestedRowsOf\(null, visible\)/)
-  assert.match(text, /for \(const s of top\) rows\.push\(\.\.\.renderSessionBranch\(s, 0, undefined, linesUp\(top\)\)\)/)
+  assert.match(text, /for \(const s of limited\.rows\) rows\.push\(\.\.\.renderSessionBranch\(s, 0, undefined, linesUp\(top\)\)\)/)
 })

@@ -448,6 +448,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The working chat of one agent step of a process: harness-control names it
+     * `hidden-<wait id>` (gateway/workflows/agents.py). It is opened from its
+     * step in the run, never from this list, whatever the archived filter says.
+     */
+    const isStepChat = (id) => typeof id === 'string' && id.startsWith('hidden-')
+
+    /**
      * Official visibility rule (dsh 0.1.7 tree.ts sessionVisible): subagent
      * children live in their parent's catalog, a blank row is the provisional
      * New Session of the current selection, and archived rows follow the
@@ -457,7 +464,7 @@ window.__ModuleLoader__.load({
      * so being blank does not hide it. The archived list ('only') does not nest.
      */
     const sessionVisible = (summary, current, archivedSet, archivedFilter, asParent) => {
-      if (!summary || summary.origin === 'subagent') return false
+      if (!summary || summary.origin === 'subagent' || isStepChat(summary.id)) return false
       if (summary.blank && summary.id !== current && !(asParent && archivedFilter !== 'only')) return false
       const archived = archivedSet && archivedSet.has(summary.id)
       if (archivedFilter === 'show') return true
@@ -1358,6 +1365,15 @@ window.__ModuleLoader__.load({
     }
     const SESSION_PREVIEW_STEP = 5
     const SESSION_ATTENTION_WINDOW = 50
+    // "Ungrouped" collects every chat no workspace owns, a process run's among
+    // them, and each row is drawn again with every streamed piece of a reply.
+    // So it draws this many, and as many more per "Show more".
+    const UNGROUPED_STEP = 50
+    const limitUngrouped = (rows, extra, currentId) => {
+      const shown = rows.filter((row, index) => index < UNGROUPED_STEP + extra || row.id === currentId
+        || row.blank || row.pinned || row.running || row.pending || row.subagents > 0 || row.kidActive)
+      return { rows: shown, hidden: rows.length - shown.length }
+    }
     const legacySessionQuota = (rows, limit, currentId, extra = 0) => {
       const keep = []
       const idle = []
@@ -4879,6 +4895,7 @@ window.__ModuleLoader__.load({
       // Component-local on purpose (official sessionLimits precedent): a
       // lift is reset by closing its branch or unmounting.
       const [limitLifted, setLimitLifted] = React.useState({})
+      const [ungroupedExtra, setUngroupedExtra] = React.useState(0)
       const [ctx, setCtx] = React.useState(null) // context menu { kind, payload, x, y }
       const [copyNotice, setCopyNotice] = React.useState(null) // { seq, ok } copy-session-id notice
       const [customize, setCustomize] = React.useState(null) // { kind, entryKey, name }
@@ -7637,7 +7654,11 @@ window.__ModuleLoader__.load({
             key: 'ungrouped-label',
             className: 'bw-row bw-sgroup-row',
             style: { '--bw-indent': '0px' },
-            onClick: () => { if (!searching && actions && typeof actions.setUngroupedOpen === 'function') actions.setUngroupedOpen(!open) },
+            onClick: () => {
+              if (searching || !actions || typeof actions.setUngroupedOpen !== 'function') return
+              if (open) setUngroupedExtra(0)
+              actions.setUngroupedOpen(!open)
+            },
             role: 'treeitem',
             'aria-expanded': open,
           },
@@ -7651,7 +7672,19 @@ window.__ModuleLoader__.load({
           // (renderSessionRow is called without a selection scope).
           if (open) {
             const top = nestedRowsOf(null, visible)
-            for (const s of top) rows.push(...renderSessionBranch(s, 0, undefined, linesUp(top)))
+            const limited = limitUngrouped(top, ungroupedExtra, currentId)
+            for (const s of limited.rows) rows.push(...renderSessionBranch(s, 0, undefined, linesUp(top)))
+            if (limited.hidden > 0 || ungroupedExtra > 0) {
+              const showLess = limited.hidden === 0
+              rows.push(E('button', {
+                key: 'lim-ungrouped',
+                type: 'button',
+                className: 'bw-row bw-overflow-row',
+                style: { paddingLeft: 20 },
+                'aria-expanded': showLess,
+                onClick: () => setUngroupedExtra(showLess ? 0 : ungroupedExtra + UNGROUPED_STEP),
+              }, showLess ? t('sessions.collapse') : t('sessions.expand', { n: limited.hidden })))
+            }
           }
         }
         return rows
