@@ -3,6 +3,11 @@
 > 倒序排列,新版本条目在最上面。条目格式:`## vX.Y.Z — YYYY-MM-DD` + 类型(feat / fix / docs / chore)+ 要点 + 相关链接。
 > 纪律见 AGENTS.md「变更记录纪律」:发版前先更新本文件并随版本提交;事故复盘、复现与真机验证记录也记在这里。
 
+## v0.45.0-workain.33 — unreleased
+
+- fix (workain/mkk-assistant#16): the working chats of process steps («Шаг процесса», session ids `hidden-…`) have no row in the tree, old ones included, also not in search or the archived view. Nothing is deleted or archived; a step's chat still opens from its run.
+- perf: "Ungrouped" draws its first 50 chats and 50 more per "Show more". The open chat and chats that are pinned, run or wait for a person are always drawn; search still looks through all. Every row is drawn again with each streamed piece of a reply, so with about 1,700 rows the text of a reply did not appear until its end.
+
 ## v0.45.0-workain.32 — unreleased
 
 - perf (workain/harness-control#3562): the 13 client files are requested at once instead of one after another. At 300 ms round trip and 1 Mbit/s they took 8.5 s, now 1.7 s. Nothing else changes.
